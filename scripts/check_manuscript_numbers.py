@@ -151,6 +151,13 @@ env = np.polyfit(np.arange(10, 50), np.log(np.convolve(p, np.ones(8) / 8, "same"
 test("II B", "density of a right eigenvector grows as exp(j/xi) (kappa=0.1, L=60; fitted rate vs 1/xi within 2%)", abs(env / inv_xi(0.1) - 1) < 0.02, [env, inv_xi(0.1)], "package")
 
 # ================= Sec. V (matrix-product states) =================
+from skinheat.lindblad_mps import LindbladMPS, layout
+import warnings; warnings.filterwarnings("ignore")
+m6 = build_chain_with_leads(6, kappa=0.2, phi=np.pi / 2, K=4, TL=1.0, TR=0.5); g6 = lead_currents(m6)
+c6 = LindbladMPS(m6, pos=layout(6, 4)).evolve(30, dt=0.05, chi=64).currents()
+dE6 = max(abs(c6[a]["E"] - g6[a]["E"]) for a in "LR"); dN6 = max(abs(c6[a]["N"] - g6[a]["N"]) for a in "LR")
+pin("V A", "MPS propagation at V=0 (L=6, K=4, kappa=0.2, t=30) against the Lyapunov solution: energy and particle currents, upper bounds",
+    f"to ${sci(dE6, 'up')}J^2$ in the energy currents and to ${sci(dN6, 'up')}J$ in the particle currents", [dE6, dN6], "package (as tests/test_tebd_vs_gauss.py)")
 if "XX" in TEX:
     test("V", "placeholders XX... left in the manuscript (Sec. V numbers not yet inserted)", False, TEX.count("XX"), "main.tex")
 

@@ -5,7 +5,7 @@ via the superfermion MPS (skinheat.lindblad_mps).  Forward (hot left), reverse (
   python scripts/run_beyond_nn_tebd.py merge        # -> results/beyond_nn.json["interacting"]
 
 Each run writes results/beyond_nn_runs/L{L}_V{V}_{cfg}.json after every time chunk (intermediate results first)."""
-import argparse, json, os, time, warnings, numpy as np
+import argparse, json, os, pickle, time, warnings, numpy as np
 warnings.filterwarnings("ignore")
 from skinheat import build_chain_with_leads, lead_currents
 from skinheat.lindblad_mps import LindbladMPS, layout
@@ -26,24 +26,27 @@ def run(a):
     S = LindbladMPS(m, pos=layout(a.L, a.K), V=a.V, int_bonds=[(j, j + 1) for j in range(a.L - 1)])
     out = dict(L=a.L, V=a.V, cfg=a.cfg, K=a.K, chi=a.chi, dt=a.dt, comp=a.comp, kappa=a.kappa, gain_ratio=a.gain_ratio, phi=PHI, TL=TL, TR=TR,
                gauss=lead_currents(m) if a.V == 0 else None, trace=[], converged=False)
-    t0 = time.time(); prev = None
-    while S.t < a.tmax - 1e-9:
+    t0 = time.time(); prev = None; t_off = 0.0
+    fn = fname(a.L, a.V, a.cfg, a.tag, a.kappa); ck = fn.replace(".json", ".pkl")
+    if a.resume and os.path.exists(ck):          # continue from this script's own checkpoint (never load a foreign pickle)
+        S.psi, t_off, out = pickle.load(open(ck, "rb")); prev = out["trace"][-1]; t0 -= prev["wall"]
+    while t_off + S.t < a.tmax - 1e-9 and not (out["converged"] and a.tol > 0):
         S.evolve(a.chunk, dt=a.dt, chi=a.chi, max_trunc_err=np.inf, compression_method=a.comp)
         c = S.currents()
-        row = dict(t=S.t, EL=c["L"]["E"], ER=c["R"]["E"], NL=c["L"]["N"], NR=c["R"]["N"],
+        row = dict(t=t_off + S.t, EL=c["L"]["E"], ER=c["R"]["E"], NL=c["L"]["N"], NR=c["R"]["N"],
                    tr=float(np.real(S.trace())), chi=int(max(S.psi.chi)), wall=time.time() - t0)
         out["trace"].append(row)
         if prev is not None:
             d = max(abs(row["EL"] - prev["EL"]), abs(row["ER"] - prev["ER"]))
             row["dE"] = d
-            if d < a.tol and S.t >= a.tmin:
+            if d < a.tol and row["t"] >= a.tmin:
                 out["converged"] = True
         prev = row
         out["final"] = dict(EL=row["EL"], ER=row["ER"], NL=row["NL"], NR=row["NR"], t=row["t"])
-        json.dump(out, open(fname(a.L, a.V, a.cfg, a.tag, a.kappa), "w"), indent=1)
-        print(f"L={a.L} V={a.V} {a.cfg}: t={S.t:.1f} EL={row['EL']:+.6f} ER={row['ER']:+.6f} chi={row['chi']} dE={row.get('dE', np.nan):.1e} wall={row['wall']:.0f}s", flush=True)
-        if out["converged"]:
-            break
+        if a.resume:                               # checkpoint (state, time, record), written atomically
+            pickle.dump((S.psi, row["t"], out), open(ck + ".tmp", "wb")); os.replace(ck + ".tmp", ck)
+        json.dump(out, open(fn, "w"), indent=1)
+        print(f"L={a.L} V={a.V} {a.cfg}: t={row['t']:.1f} EL={row['EL']:+.6f} ER={row['ER']:+.6f} chi={row['chi']} dE={row.get('dE', np.nan):.1e} wall={row['wall']:.0f}s", flush=True)
 
 
 def merge(a):
@@ -99,7 +102,7 @@ def merge(a):
 p = argparse.ArgumentParser(); sub = p.add_subparsers(dest="cmd")
 q = sub.add_parser("run"); q.add_argument("--L", type=int, default=20); q.add_argument("--V", type=float, default=0.0); q.add_argument("--cfg", default="f")
 q.add_argument("--K", type=int, default=10); q.add_argument("--chi", type=int, default=64); q.add_argument("--dt", type=float, default=0.1)
-q.add_argument("--tmax", type=float, default=80.0); q.add_argument("--tmin", type=float, default=20.0); q.add_argument("--chunk", type=float, default=2.0); q.add_argument("--tol", type=float, default=1e-5); q.add_argument("--tag", default=""); q.add_argument("--kappa", type=float, default=KAPPA); q.add_argument("--comp", default="SVD"); q.add_argument("--gain_ratio", type=float, default=0.0)
+q.add_argument("--tmax", type=float, default=80.0); q.add_argument("--tmin", type=float, default=20.0); q.add_argument("--chunk", type=float, default=2.0); q.add_argument("--tol", type=float, default=1e-5); q.add_argument("--tag", default=""); q.add_argument("--kappa", type=float, default=KAPPA); q.add_argument("--comp", default="SVD"); q.add_argument("--gain_ratio", type=float, default=0.0); q.add_argument("--resume", action="store_true", help="checkpoint every chunk and continue from the checkpoint if one exists")
 q = sub.add_parser("merge"); q.add_argument("--Ls", type=int, nargs="+", default=[20, 40]); q.add_argument("--Vs", type=float, nargs="+", default=[0.0, 0.5, 1.0, 2.0]); q.add_argument("--K", type=int, default=10); q.add_argument("--kappa", type=float, default=KAPPA); q.add_argument("--tag", default="")
 a = p.parse_args()
 {"run": run, "merge": merge}[a.cmd](a)

@@ -41,3 +41,8 @@ paper/**/*Notes.bib
 paper/**/*.fls
 paper/**/*.fdb_latexmk
 paper/**/*.synctex.gz
+
+# backups of manuscript sources and MPS checkpoints stay local
+*.bak
+results/beyond_nn_runs/*.pkl
+results/beyond_nn_runs/*.pkl.tmp

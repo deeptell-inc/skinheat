@@ -1,173 +1,201 @@
-"""Recompute every number quoted in paper/prb/main.tex from results/*.json (or directly from the package)
-and compare with the quoted value.  Prints a Markdown table; exits 1 if any row fails.
+"""Check the numbers printed in paper/prb/main.tex against the result files and the package.
 
-    python scripts/check_manuscript_numbers.py > paper/prb/number-check.md
+Every row recomputes a value from raw data (results/*.json, results/beyond_nn_runs/*.json) or from the package,
+formats it with a stated rounding rule, and requires the formatted string to appear verbatim in main.tex.
+No quoted value is typed into this script, there are no tolerances, and no data point is filtered out unless
+the manuscript states the same restriction.  Rounding rules: `r` round to the printed digits, `up` round an
+upper bound up (one significant figure, or to the next power of ten), `dn` round a lower bound down.
+
+    python scripts/check_manuscript_numbers.py > paper/prb/number-check.md      (exit status 1 on any failure)
 """
-import json, os, sys, glob
+import json, math, os, sys
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from skinheat import chain_heff, delta_heat, build_chain_with_leads, lead_currents, ness_covariance, entropy_production
+from skinheat.transmission import transmissions
+from skinheat.model import fermi
 
+TEXFILE = os.path.join(ROOT, "paper", "prb", "main.tex")
+if not os.path.exists(TEXFILE):
+    sys.exit("paper/prb/main.tex not found: the check cannot run without the manuscript source")
+TEX = open(TEXFILE).read()
 R = lambda f: json.load(open(os.path.join(ROOT, "results", f)))
 DT, BN, TB, DS = R("deltaT_rectification.json"), R("beyond_nn.json"), R("thermal_bulk.json"), R("disorder.json")
 rows, fails = [], 0
 
 
-def chk(sec, claim, quoted, value, tol=None, src="", op="eq"):
-    """op: 'eq' |value-quoted|<=tol ; 'le' value<=quoted ; 'ge' value>=quoted ; 'info' no test."""
+def sci(x, how="r"):
+    """one significant figure in TeX: a\\times10^{b} (or 10^{b} when a = 1)"""
+    b = math.floor(math.log10(abs(x))); a = abs(x) / 10 ** b
+    a = {"r": round, "up": math.ceil, "dn": math.floor}[how](a - (1e-9 if how == "up" else 0) + (1e-9 if how == "dn" else 0))
+    if a == 10: a, b = 1, b + 1
+    return (f"10^{{{b}}}" if a == 1 else f"{a}\\times10^{{{b}}}")
+
+
+def dec(x):
+    """upper bound rounded up to a power of ten"""
+    return f"10^{{{math.ceil(math.log10(abs(x)) - 1e-12)}}}"
+
+
+def pin(sec, claim, snippet, value, src):
+    """the string generated from the data must be printed in the manuscript"""
     global fails
-    q = np.atleast_1d(np.array(quoted, float)); v = np.atleast_1d(np.array(value, float))
-    if op == "eq":
-        ok = v.shape == q.shape and bool(np.all(np.abs(v - q) <= tol))
-    elif op == "le":
-        ok = bool(np.all(v <= q))
-    elif op == "ge":
-        ok = bool(np.all(v >= q))
-    else:
-        ok = None
-    fails += ok is False
-    fmt = lambda a: ", ".join(f"{x:.5g}" for x in a)
-    rows.append(f"| {sec} | {claim} | {fmt(q)} | {fmt(v)} | {src} | {'OK' if ok else ('—' if ok is None else '**FAIL**')} |")
+    ok = snippet in TEX; fails += not ok
+    v = ", ".join(f"{x:.6g}" for x in np.atleast_1d(np.array(value, float)))
+    rows.append(f"| {sec} | {claim} | `{snippet}` | {v} | {src} | {'OK' if ok else '**FAIL**'} |")
 
 
-def inv_xi(k):
-    return np.log(abs((-1 - 0.5j * k * np.exp(-1j * np.pi / 2)) / (-1 - 0.5j * k * np.exp(1j * np.pi / 2))))
+def test(sec, claim, ok, value, src):
+    """a statement of the manuscript that is an inequality or an identity"""
+    global fails
+    fails += not ok
+    v = ", ".join(f"{x:.6g}" for x in np.atleast_1d(np.array(value, float)))
+    rows.append(f"| {sec} | {claim} | (statement) | {v} | {src} | {'OK' if ok else '**FAIL**'} |")
 
 
-# ---------------- Sec. III, Fig. 1 ----------------
-chk("III B", "threshold (L-1)/xi for R>0.99", 2.65, np.arctanh(0.99), 0.005, "atanh(0.99)")
+J = 1.0
+inv_xi = lambda k: np.log(abs((-1 - 0.5j * k * np.exp(-1j * np.pi / 2)) / (-1 - 0.5j * k * np.exp(1j * np.pi / 2))))
+f2 = lambda xs, n=2: [f"{x:.{n}f}" for x in xs]
+
+
+def meso(L, k, K, **kw):
+    def E(TL, TR):
+        m = build_chain_with_leads(L, kappa=k, phi=np.pi / 2, K=K, W=4.0, TL=TL, TR=TR, **kw); return lead_currents(m, ness_covariance(m))
+    return E(1.0, 0.5), E(0.5, 1.0), E(0.5, 0.5)
+
+
+# ================= Sec. II =================
+dev = {}; lawdev = []
+for K in (10, 80, 160):
+    d = []
+    for L in (12, 16, 20, 40):
+        for k in (0.03, 0.05, 0.1, 0.2):
+            f, r, i = meso(L, k, K); mf = -(f["R"]["E"] - i["R"]["E"]); mr = -(r["L"]["E"] - i["L"]["E"])
+            d.append(100 * (mf / delta_heat(chain_heff(L, kappa=k), 1.0, 0.5)[0] - 1))
+            lawdev.append(abs(np.log(mf / mr) - 2 * (L - 1) * inv_xi(k)))
+    dev[K] = d
+pin("II C", "K=10: dQf below the wide-band value, range in % over L=12..40, kappa=0.03..0.2", f"${-max(dev[10]):.0f}$--${-min(dev[10]):.0f}\\%$ below the wide-band value for $K=10$", [-max(dev[10]), -min(dev[10])], "package")
+pin("II C", "K=80: largest |deviation| in %, rounded up", f"within ${math.ceil(max(abs(x) for x in dev[80]))}\\%$ of it for $K=80$", max(abs(x) for x in dev[80]), "package")
+pin("II C", "K=160: dQf above the wide-band value, range in %", f"${min(dev[160]):.0f}$--${max(dev[160]):.0f}\\%$ above it for $K=160$", [min(dev[160]), max(dev[160])], "package")
+test("II C / III B", "mesoscopic leads obey the law: max |ln ratio - law| over all 48 cases < 1e-3 (limited by the precision of dQr down to 1e-9)", max(lawdev) < 1e-3, max(lawdev), "package")
+rt = []
+for L in (10, 20, 40, 80):
+    f, r, i = meso(L, 0.3, 40); qf, qr = abs(f["R"]["E"]), abs(r["L"]["E"]); rt.append((qf - qr) / (qf + qr))
+pin("II D", "rectification from total currents, kappa=0.3, K=40, L=10,20,40,80", "$" + "$, $".join(f"{x:.3f}" for x in rt[:3]) + f"$ and ${rt[3]:.3f}$ for $L=10$", rt, "package")
+
+# ================= Sec. III, Fig. 1 =================
+pin("III B", "threshold (L-1)/xi for R>0.99", f"(L-1)/\\xi>{np.arctanh(0.99):.2f}", np.arctanh(0.99), "atanh(0.99)")
 r07 = min(DT["kappa"], key=lambda r: abs(r["kappa"] - 0.07))
 q0 = delta_heat(chain_heff(40, kappa=0.0), 1.0, 0.5)[0]
-chk("III B", "R at kappa=0.07J, L=40", 0.992, r07["R"], 0.0005, "deltaT_rectification.json kappa[]")
-chk("III B", "dQf(kappa=0.07)/dQf(kappa=0) in %", 45, 100 * r07["dQf"] / q0, 1.0, "json + chain_heff(kappa=0)")
-pts = [(2 * (r["L"] - 1) * inv_xi(float(k)), r["lnratio"]) for k, v in DT["L"].items() for r in v] + [(78 * inv_xi(r["kappa"]), r["lnratio"]) for r in DT["kappa"] if r["kappa"] <= 0.5]
-chk("III B", "Fig. 1(b): max |ln ratio - law| for predicted ln ratio <= 48", 2e-11, max(abs(y - x) for x, y in pts if x <= 48), op="le", src="deltaT_rectification.json")
-chk("III B", "Fig. 1(b): |ln ratio - law| at the point with predicted ln ratio 72", 2e-6, max(abs(y - x) for x, y in pts if 48 < x < 75), 0.5e-6, "deltaT_rectification.json")
-chk("III B", "Fig. 1(b): number of stored points beyond 75 (omitted from the figure) and its predicted ln ratio", [1, 96], [sum(x > 75 for x, y in pts), max(x for x, y in pts)], 0.5, "deltaT_rectification.json")
-chk("III B", "L range in Fig. 1(b)", [5, 160], [min(r["L"] for r in DT["L"]["0.1"]), max(r["L"] for r in DT["L"]["0.1"])], 0, "json")
-kk = [r["kappa"] for r in DT["kappa"] if r["kappa"] <= 0.5]
-chk("III B", "kappa range in Fig. 1(b)", [0.003, 0.5], [min(kk), max(kk)], 0.012, "json")
+pin("III B", "R at kappa=0.07J, L=40", f"$\\R={r07['R']:.3f}$", r07["R"], "deltaT_rectification.json")
+pin("III B", "dQf(kappa=0.07)/dQf(kappa=0) in %", f"${100 * r07['dQf'] / q0:.0f}\\%$ of its lossless value", 100 * r07["dQf"] / q0, "json + package")
+pin("Fig. 1 caption", "same", f"still ${100 * r07['dQf'] / q0:.0f}\\%$ of its $\\kappa\\to0$ value", 100 * r07["dQf"] / q0, "json + package")
+KMAX = 0.502   # the manuscript states the range kappa <= 0.5J for Fig. 1(b); the kappa sweep stored in the file extends further
+pts = [(2 * (r["L"] - 1) * inv_xi(float(k)), r["lnratio"]) for k, v in DT["L"].items() for r in v] + [(78 * inv_xi(r["kappa"]), r["lnratio"]) for r in DT["kappa"] if r["kappa"] <= KMAX]
+big = sorted(x for x, y in pts if x > 48)
+d48 = max(abs(y - x) for x, y in pts if x <= 48.5)
+pin("III B", "max |ln ratio - law| over all stored points with predicted ln ratio up to e^48", f"better than ${sci(d48, 'up')}$ in the logarithm up to $\\dQ_f/\\dQ_r=e^{{48}}$", d48, "deltaT_rectification.json")
+test("III B", "stored points beyond e^48: exactly two, at 72 and 96", [round(x) for x in big] == [72, 96], big, "json")
+d72 = [abs(y - x) for x, y in pts if 48.5 < x < 80][0]
+pin("III B", "|ln ratio - law| at the point with predicted ln ratio 72", f"to ${sci(d72, 'up')}$ at $e^{{72}}$", d72, "json")
+pin("Fig. 1 caption", "same bound for the plotted points", f"deviation below ${sci(max(d48, d72), 'up')}$", max(d48, d72), "json")
+LL = [r["L"] for v in DT["L"].values() for r in v]; kk = [r["kappa"] for r in DT["kappa"] if r["kappa"] <= KMAX]
+pin("III B", "ranges of L and kappa in Fig. 1(b)", f"$L={min(LL)}$--${max(LL)}$ and $\\kappa={min(kk):.3f}J$--${max(kk):.1f}J$", [min(LL), max(LL), min(kk), max(kk)], "json")
 
-# ---------------- Sec. II C: two lead implementations ----------------
-def meso(L, k, K):
-    def E(TL, TR):
-        m = build_chain_with_leads(L, kappa=k, phi=np.pi / 2, K=K, W=4.0, TL=TL, TR=TR); c = lead_currents(m, ness_covariance(m)); return c
-    f, r, i = E(1.0, 0.5), E(0.5, 1.0), E(0.5, 0.5)
-    return -(f["R"]["E"] - i["R"]["E"]), -(r["L"]["E"] - i["L"]["E"])
-CASES = ((12, 0.05), (20, 0.05), (20, 0.1), (20, 0.2), (40, 0.07), (40, 0.2))
-for K in (80, 10):
-    d = []
-    for L, k in CASES:
-        mf, mr = meso(L, k, K); wf, wr, *_ = delta_heat(chain_heff(L, kappa=k), 1.0, 0.5); d.append(100 * (mf / wf - 1))
-        if mr > 1e-7:
-            chk("III B", f"mesoscopic leads obey the law (K={K}, L={L}, kappa={k}): |ln ratio - law|", 1e-6, abs(np.log(mf / mr) - 2 * (L - 1) * inv_xi(k)), op="le", src="package")
-    if K == 80:
-        chk("II C", "K=80: largest |dQf(mesoscopic)/dQf(wide band) - 1| in % over six (L, kappa)", 6, max(abs(x) for x in d), op="le", src="package")
-    else:
-        chk("II C", "K=10: dQf below the wide-band value by (min, max) % over six (L, kappa)", [28, 38], [-max(d), -min(d)], 0.6, "package")
-
-# ---------------- Sec. IV, Fig. 2 ----------------
+# ================= Sec. IV =================
+def roots(eps, kap, t2):
+    r = np.roots([t2, -J + 0.5 * kap, -1j * kap - eps, -J - 0.5 * kap, t2]); return r[np.argsort(abs(r))]
+EPS = np.linspace(-4, 4, 801); Lnb = 40
+inband, inband5, leadmin, leadmax, negdepth, negT = [], [], [], [], [], []
+for kap in (0.1, 0.2, 0.3):
+    for t2 in (0.1, 0.3, 0.5):
+        kq = np.linspace(0, np.pi, 20001); eb = -2 * J * np.cos(kq) + 2 * t2 * np.cos(2 * kq)
+        TRL, TLR = transmissions(chain_heff(Lnb, kappa=kap, t2=t2), EPS)
+        ex = np.log(TRL / TLR); nb = np.array([2 * (Lnb - 1) * np.log(abs(np.prod(roots(e, kap, t2)[1:3]))) for e in EPS])
+        ib = (EPS >= eb.min()) & (EPS <= eb.max())
+        (inband5 if t2 == 0.5 else inband).append(abs(ex - nb)[ib].max()); leadmin.append(nb.min()); leadmax.append(nb[ib].max())
+        if (ex < 0).any():
+            test("IV", f"negative exact asymmetry (kappa={kap}, t2={t2}) occurs only below the band", EPS[ex < 0].max() < eb.min(), [EPS[ex < 0].min(), EPS[ex < 0].max(), eb.min()], "package")
+            negdepth.append(-ex.min()); negT.append(max(TRL[ex < 0].max(), TLR[ex < 0].max()))
+        else:
+            test("IV", f"no negative asymmetry (kappa={kap}, t2={t2}); allowed only for t2 < 0.3 or as one of 'some cases'", True, ex.min(), "package")
+pin("IV", "in-band remainder for t2<=0.3, max over six sets, rounded up to one decimal", f"the remainder is below ${math.ceil(10 * max(inband)) / 10:.1f}$ for $t_2\\le0.3J$", max(inband), "package, L=40, 801 energies in [-4J,4J]")
+pin("IV", "largest in-band leading term (rounded to one significant figure)", f"ranges up to about ${float(f'{max(leadmax):.1g}'):.0f}$", max(leadmax), "package")
+pin("IV", "in-band remainder at t2=0.5, max over three kappa", f"the remainder reaches ${max(inband5):.0f}$", max(inband5), "package")
+pin("IV", "minimum of the leading term over the nine sets", f"its minimum over the nine parameter sets is ${min(leadmin):.2f}$", min(leadmin), "package")
+pin("IV", "largest negative exact asymmetry", f"by up to ${max(negdepth):.1f}$", max(negdepth), "package")
+pin("IV", "largest transmission (either direction) where the asymmetry is negative", f"both transmissions are below ${dec(max(negT))}$", max(negT), "package")
 nn = {(r["kappa"], r["t2"]): r for r in BN["nnn"]["sweep"]}
-chk("IV", "thermal ln ratio kappa=0.2: t2=0 and t2=0.5", [15.65, 8.11], [nn[(0.2, 0.0)]["lnratio"], nn[(0.2, 0.5)]["lnratio"]], 0.005, "beyond_nn.json nnn")
-chk("IV", "R stays above 0.97 (all t2, kappa)", 0.97, min(r["R"] for r in nn.values()), op="ge", src="beyond_nn.json nnn")
-chk("IV", "real-axis winding number w(eps) (max |w| over all runs)", 0, max(abs(x) for r in nn.values() for x in r["w_real"]), 1e-6, "beyond_nn.json nnn w_real")
-for k in (0.1, 0.2, 0.3):
-    dv = max(np.max(np.abs(np.array(nn[(k, t)]["lnT"]) - np.array(nn[(k, t)]["nonbloch"]))) for t in (0.1, 0.3, 0.5))
-    chk("IV", f"non-Bloch form: max |exact - 2(L-1)ln|b2 b3|| over energy, kappa={k} (the O(1) term)", 0, dv, op="info", src="beyond_nn.json nnn")
-
-# ---------------- Sec. V ----------------
-dc = BN["dt_convergence"]["16"]["0.0"]; g16 = BN["chi_convergence"]["16"]["gauss"]
-chk("V B / Table I", "exact ln ratio, dQr (kappa=0.05, L=16)", [1.5003, 4.918e-3], [g16["ln"], g16["dQr"]], [5e-5, 5e-7], "beyond_nn.json chi_convergence")
-chk("V B / Table I", "ln ratio: chi=128 dt=0.1/0.05/0.025, chi=256", [1.347, 1.412, 1.462, 1.5033], [dc["0.1"]["ln"], dc["0.05"]["ln"], dc["0.025"]["ln"], dc["chi256_dt0.05"]["ln"]], [5e-4, 5e-4, 5e-4, 5e-5], "beyond_nn.json dt_convergence")
-chk("V B / Table I", "dQr bias in %", [16.8, 7.7, 2.6, 0.03], [100 * (dc[k]["dQr"] / g16["dQr"] - 1) for k in ("0.1", "0.05", "0.025", "chi256_dt0.05")], [0.05, 0.05, 0.05, 0.005], "beyond_nn.json")
-chk("V B", "chi=256 ln-ratio error at kappa=0.05", 0.003, abs(dc["chi256_dt0.05"]["ln"] - g16["ln"]), 0.0005, "beyond_nn.json")
-ck = BN["chi256_kappa0.1"]; cf = BN["chi256_final"]; gb = BN["gain_bath_V"]
-chk("V B", "V=0 bias at kappa=0.1, L=12 and 16", [0.045, -0.038], [ck["12"]["0.0"] - ck["12"]["gauss"], ck["16"]["0.0"] - ck["16"]["gauss"]], 0.0006, "beyond_nn.json chi256_kappa0.1")
+pin("IV", "thermal ln ratio kappa=0.2: t2=0 and 0.5", f"${nn[(0.2, 0.0)]['lnratio']:.2f}\\to{nn[(0.2, 0.5)]['lnratio']:.2f}$", [nn[(0.2, 0.0)]["lnratio"], nn[(0.2, 0.5)]["lnratio"]], "beyond_nn.json nnn")
+pin("IV", "smallest R over the sweep, rounded down", f"stays above ${math.floor(100 * min(r['R'] for r in nn.values())) / 100:.2f}$", min(r["R"] for r in nn.values()), "beyond_nn.json nnn")
+test("IV", "all thermal ratios with t2>0 lie below the nearest-neighbour value", all(r["lnratio"] < r["pred_nn"] for r in nn.values() if r["t2"] > 0), max(r["lnratio"] - r["pred_nn"] for r in nn.values() if r["t2"] > 0), "beyond_nn.json nnn")
 
 
-def run(L, V, cfg, kappa, tag):
-    return json.load(open(os.path.join(ROOT, "results", "beyond_nn_runs", f"L{L}_V{V}_{cfg}_k{kappa}{tag}.json")))
+def wind(e0, kap, t2, nk=200001):
+    k = np.linspace(-np.pi, np.pi, nk); E = -2 * J * np.cos(k) + 2 * t2 * np.cos(2 * k) - 1j * kap * (1 - np.sin(k)) - e0
+    return np.sum(np.diff(np.unwrap(np.angle(E)))) / (2 * np.pi)
 
 
-def lnfluct(L, V, kappa, tag):
-    f, r, i = (run(L, V, c, kappa, tag) for c in "f r iso".split())
-    s = lambda x, k: np.std([t[k] for t in x["trace"][-5:]])
-    dQf = -(f["final"]["ER"] - i["final"]["ER"]); dQr = -(r["final"]["EL"] - i["final"]["EL"])
-    return float(np.hypot(np.hypot(s(f, "ER"), s(i, "ER")) / abs(dQf), np.hypot(s(r, "EL"), s(i, "EL")) / abs(dQr))), f, r, i
+w = [wind(e, 0.2, t2) for t2 in (0.0, 0.1, 0.3, 0.5, 0.9) for e in np.linspace(-3.95, 3.95, 80) if abs(e + 2 * t2) > 1e-6]
+test("IV", "w(eps)=0 for real eps != -2 t2 (five t2, 80 energies each)", max(abs(x) for x in w) < 1e-6, max(abs(x) for x in w), "package")
+test("IV", "w(-i kappa) = -1 for t2 < J (t2 = 0, 0.3, 0.5, 0.9) and not for t2 = 1.2", all(abs(wind(-0.2j, 0.2, t) + 1) < 1e-6 for t in (0.0, 0.3, 0.5, 0.9)) and abs(wind(-0.2j, 0.2, 1.2) + 1) > 0.5, [wind(-0.2j, 0.2, t) for t in (0.0, 0.3, 0.5, 0.9, 1.2)], "package")
+gg = []
+for L in (40, 80):
+    G = np.linalg.inv(0.0 * np.eye(L) - chain_heff(L, kappa=0.2, t2=0.3)); gg.append((np.log(abs(G[L - 1, 0])), np.log(abs(G[0, L - 1]))))
+b = roots(0.0, 0.2, 0.3); rate = [(gg[1][0] - gg[0][0]) / 40, (gg[1][1] - gg[0][1]) / 40]
+test("IV", "|G_L1| ~ |beta_2|^L and |G_1L| ~ |beta_3|^-L (kappa=0.2, t2=0.3, eps=0; growth rates between L=40 and 80)", abs(rate[0] - np.log(abs(b[1]))) < 1e-3 and abs(rate[1] + np.log(abs(b[2]))) < 1e-3, rate + [np.log(abs(b[1])), np.log(abs(b[2]))], "package")
+w0, v0 = np.linalg.eig(chain_heff(60, kappa=0.1, Gamma=0.0)); p = abs(v0[:, 0]) ** 2
+env = np.polyfit(np.arange(10, 50), np.log(np.convolve(p, np.ones(8) / 8, "same")[10:50]), 1)[0]
+test("II B", "density of a right eigenvector grows as exp(j/xi) (kappa=0.1, L=60; fitted rate vs 1/xi within 2%)", abs(env / inv_xi(0.1) - 1) < 0.02, [env, inv_xi(0.1)], "package")
 
+# ================= Sec. V (matrix-product states) =================
+if "XX" in TEX:
+    test("V", "placeholders XX... left in the manuscript (Sec. V numbers not yet inserted)", False, TEX.count("XX"), "main.tex")
 
-fl = {}
-for (L, V, k, tag) in [(16, "0.0", 0.05, "_chi256_dt0.05"), (16, "2.0", 0.05, "_chi256_dt0.05"), (20, "2.0", 0.05, "_chi256_dt0.05"),
-                       (12, "0.0", 0.1, "_chi256_dt0.05"), (12, "2.0", 0.1, "_chi256_dt0.05"), (16, "0.0", 0.1, "_chi256_dt0.05"), (16, "2.0", 0.1, "_chi256_dt0.05"),
-                       (12, "0.0", 0.05, "_gain1_chi256_dt0.05"), (12, "2.0", 0.05, "_gain1_chi256_dt0.05")]:
-    try:
-        fl[(L, V, k, tag)] = lnfluct(L, V, k, tag)
-    except FileNotFoundError as e:
-        rows.append(f"| V B | run file missing: {os.path.basename(e.filename)} | | | | — |")
-pure = lambda kk: max(v[0] for key, v in fl.items() if "gain" not in key[3] and key[2] == kk)
-chk("V B", "time fluctuation of ln ratio over the last five windows, kappa=0.05 (max over chi=256 runs)", 0.011, pure(0.05), 0.0005, "beyond_nn_runs/*chi256*.json")
-chk("V B", "same, kappa=0.1", 0.03, pure(0.1), 0.005, "beyond_nn_runs/*chi256*.json")
-chk("V B / Fig. 3", "same, infinite-temperature-bath run at V=2J (also the stored error bar)", [0.08, 0.08], [fl[(12, "2.0", 0.05, "_gain1_chi256_dt0.05")][0], gb["gain_bath"]["err_V2"]], 0.005, "beyond_nn_runs/*gain1*.json, gain_bath_V")
-chk("V C", "slope uncertainty at kappa=0.05 in % (time fluctuation of the two V=2J runs)", 4, 100 * np.hypot(fl[(16, "2.0", 0.05, "_chi256_dt0.05")][0], fl[(20, "2.0", 0.05, "_chi256_dt0.05")][0]) / 4 / cf["slope_gauss"], 0.7, "beyond_nn_runs")
-chk("Fig. 3 caption", "error bar at kappa=0.1: hypot(V=0 bias, time fluctuation)", 0.06, np.hypot(0.045, pure(0.1)), 0.006, "see rows above")
-# absolute-current error and dQr error at chi=128 and chi=256 (kappa=0.05, L=16, V=0)
-for tag, lab in (("_dt0.05", "chi=128, dt=0.05"), ("_chi256_dt0.05", "chi=256, dt=0.05")):
-    try:
-        f, r, i = (run(16, "0.0", c, 0.05, tag) for c in "f r iso".split())
-        ae = max(abs(x["final"][k] - x["gauss"][s]["E"]) for x in (f, r, i) for k, s in (("EL", "L"), ("ER", "R")))
-        dqr = -(r["final"]["EL"] - i["final"]["EL"])
-        qa, qd = ((7e-4, 3.8e-4) if "128" in lab else (6e-4, 1.5e-6))
-        chk("V B", f"max absolute lead-current error, {lab} (kappa=0.05, L=16, V=0)", qa, ae, 0.5e-4, "beyond_nn_runs")
-        chk("V B", f"|dQr - exact|, {lab}", qd, abs(dqr - g16["dQr"]), 0.05 * qd, "beyond_nn_runs")
-    except FileNotFoundError as e:
-        rows.append(f"| V B | run file missing: {os.path.basename(e.filename)} | | | | — |")
-it = BN["interacting"]["sweep"]
-chk("V B", "kappa=0.2: lower bounds on R (min, max over L=20,40 and V)", [0.68, 0.94], [min(r["R_lower"] for L in it for r in it[L]), max(r["R_lower"] for L in it for r in it[L])], 0.006, "beyond_nn.json interacting R_lower")
-chk("V B", "kappa=0.2: dQf (1e-2) at V=0 and 2J, L=20 then L=40", [1.10, 0.63, 0.70, 0.33], [100 * it["20"][0]["dQf"], 100 * it["20"][-1]["dQf"], 100 * it["40"][0]["dQf"], 100 * it["40"][-1]["dQf"]], 0.006, "beyond_nn.json interacting")
-chk("V C / Table II", "kappa=0.05: exact V=0 (L=16, 20)", [1.5003, 1.9004], [cf["ln_V0_gauss"]["16"], cf["ln_V0_gauss"]["20"]], 5e-5, "beyond_nn.json chi256_final")
-chk("V C / Table II", "kappa=0.05: MPS V=2J (L=16, 20)", [1.083, 1.473], [cf["ln_V2"]["16"], cf["ln_V2"]["20"]], 5e-4, "chi256_final")
-chk("V C / Table II", "kappa=0.05: offsets Delta_V (L=16, 20)", [-0.42, -0.43], [cf["offsets"]["16"], cf["offsets"]["20"]], 0.005, "chi256_final")
-chk("V C / Table II", "kappa=0.05: slope V=2J and exact", [0.0975, 0.1000], [cf["slope_V2"], cf["slope_gauss"]], 5e-5, "chi256_final")
-chk("V C", "slope deviation in %", 2.5, 100 * (1 - cf["slope_V2"] / cf["slope_gauss"]), 0.05, "chi256_final")
-chk("V C / Table II", "kappa=0.1: exact, MPS V=0, MPS V=2J at L=12", [2.2018, 2.247, 1.704], [ck["12"]["gauss"], ck["12"]["0.0"], ck["12"]["2.0"]], [5e-5, 5e-4, 5e-4], "chi256_kappa0.1")
-chk("V C / Table II", "kappa=0.1: exact, MPS V=0, MPS V=2J at L=16", [3.0025, 2.964, 2.448], [ck["16"]["gauss"], ck["16"]["0.0"], ck["16"]["2.0"]], [5e-5, 5e-4, 5e-4], "chi256_kappa0.1")
-chk("V C / Table II", "kappa=0.1: Delta_V (L=12, 16)", [-0.54, -0.52], [ck["12"]["2.0"] - ck["12"]["0.0"], ck["16"]["2.0"] - ck["16"]["0.0"]], 0.005, "chi256_kappa0.1")
-chk("V C / Table II", "kappa=0.1: slope (control variate) and exact", [0.207, 0.200], [(ck["16"]["cv"] - ck["12"]["cv"]) / 4, (ck["16"]["gauss"] - ck["12"]["gauss"]) / 4], 5e-4, "chi256_kappa0.1")
-for k, q, e, gq in (("0.03", [0.055, 0.066, 0.046, 0.043], 0.013, 0.060), ("0.05", [0.096, 0.101, 0.125, 0.094], 0.019, 0.100)):
-    s = BN["slopes"][k]
-    chk("V C", f"chi=128 slopes at kappa={k} (V=0, 0.5, 1, 2)", q, [x["slope"] for x in s], 6e-4, "beyond_nn.json slopes")
-    chk("V C", f"their uncertainty (max) and the exact slope, kappa={k}", [e, gq], [max(x["slope_err"] for x in s[:3]) if k == "0.03" else max(x["slope_err"] for x in s if x["V"] != 1.0), s[0]["gauss_slope"]], [0.0015, 5e-4], "slopes")
-red = []
-for key, L in (("interacting_k0.05", "20"), ("interacting_k0.05", "12"), ("interacting_k0.03", "20"), ("interacting_k0.1", "12")):
-    rr = sorted(BN[key]["sweep"][L], key=lambda r: r["V"]); red.append(100 * (1 - rr[-1]["dQf"] / rr[0]["dQf"]))
-chk("V C", "forward reduction at V=2J in % (min, max of the four series of Fig. 3d)", [25, 35], [min(red), max(red)], 1.0, "beyond_nn.json interacting_k*")
-chk("V C / Table II", "bath run: MPS V=0, V=2J, Delta_V", [2.203, 1.662, -0.54], [gb["gain_bath"]["0.0"], gb["gain_bath"]["2.0"], gb["gain_bath"]["offset_V2"]], [5e-4, 5e-4, 0.005], "beyond_nn.json gain_bath_V")
-chk("V C", "difference of Delta_V between bath and pure loss", 0.002, abs(gb["gain_bath"]["offset_V2"] - gb["pure_loss_k0p1"]["offset_V2"]), 0.0006, "gain_bath_V")
-chk("V C", "V=0 MPS bias: bath and pure loss", [0.001, 0.045], [gb["gain_bath"]["0.0"] - ck["12"]["gauss"], ck["12"]["0.0"] - ck["12"]["gauss"]], 0.0006, "gain_bath_V, chi256_kappa0.1")
-
-# ---------------- Sec. VI ----------------
-kt = TB["kappa_Tb"]
-sp = max(max(np.ptp([r[q] for r in kt if r["kappa"] == k]) for q in ("dQf", "dQr")) for k in (0.05, 0.1, 0.2, 0.3, 0.5))
-chk("VI B", "spread of dQf and dQr over T_b = 0.25-2 (all kappa)", 2e-13, sp, op="le", src="thermal_bulk.json kappa_Tb")
-chk("VI B", "spread of dQf and dQr over mu_b = 0..-30 (kappa=0.2)", 2e-13, max(np.ptp([r[q] for r in TB["mu_sweep"]]) for q in ("dQf", "dQr")), op="le", src="thermal_bulk.json mu_sweep")
-chk("VI B", "T_b values of the sweep", [0.25, 0.5, 1.0, 2.0], sorted(set(r["bulk_bath"]["T"] for r in kt)), 0, "kappa_Tb")
-chk("VI B", "mu_b values of the sweep", [0, -0.5, -1, -2, -4, -30], [r["bulk_bath"]["mu"] for r in TB["mu_sweep"]], 0, "mu_sweep")
+# ================= Sec. VI =================
+kt = TB["kappa_Tb"]; ms = TB["mu_sweep"]; P = TB["params"]
+c5 = [r for r in kt if r["bulk_bath"]["T"] == P["Tc"]]
+test("VI A", "sigma >= 0 in all stored configurations", min(r[c]["sigma"] for r in kt + ms for c in ("f", "r", "iso")) > -1e-9, min(r[c]["sigma"] for r in kt + ms for c in ("f", "r", "iso")), "thermal_bulk.json")
+pin("VI A", "isothermal sigma at T_b=T_c, mu_b=0 (max over kappa), upper bound", f"$\\sigma=0$ to ${dec(max(abs(r['iso']['sigma']) for r in c5))}$", max(abs(r["iso"]["sigma"]) for r in c5), "kappa_Tb")
+m_ = build_chain_with_leads(16, kappa=0.2, K=6, TL=0.5, TR=0.5, bulk_bath=dict(K=6, W=4.0, T=0.5, mu=-1.0))
+test("VI A", "equal temperatures but mu_b != mu give sigma > 0", entropy_production(m_, lead_currents(m_)) > 0.01, entropy_production(m_, lead_currents(m_)), "package")
+pin("VI A", "parameters", f"$L={P['L']}$, $K={P['K']}$ lead modes, $K_b={c5[0]['bulk_bath']['K']}$ and $W_b={c5[0]['bulk_bath']['W']:.0f}J$", [P["L"], P["K"], c5[0]["bulk_bath"]["K"], c5[0]["bulk_bath"]["W"]], "thermal_bulk.json")
+sT = max(np.ptp([r["lnratio"] for r in kt if r["kappa"] == k]) for k in (0.05, 0.1, 0.2))
+pin("VI B", "spread of ln ratio over T_b for kappa <= 0.2", f"varies by less than ${dec(sT)}$ over $T_b=0.25J$--$2J$ for $\\kappa\\le0.2J$", sT, "kappa_Tb")
+test("VI B", "T_b values are 0.25, 0.5, 1, 2", sorted(set(r["bulk_bath"]["T"] for r in kt)) == [0.25, 0.5, 1.0, 2.0], sorted(set(r["bulk_bath"]["T"] for r in kt)), "kappa_Tb")
+sM = np.ptp([r["lnratio"] for r in ms])
+pin("VI B", "spread of ln ratio over mu_b = 0..-30 at kappa=0.2", f"less than ${sci(sM, 'up')}$ over $\\mu_b=0$ to $-30J$", sM, "mu_sweep")
+qr3 = max(abs(r["dQr"]) for r in kt if r["kappa"] >= 0.3)
+pin("VI B", "largest |dQr| for kappa >= 0.3", f"is below ${dec(qr3)}J^2$", qr3, "kappa_Tb")
 dd = {(r["bulk_bath"]["K"], r["bulk_bath"]["W"]): r["lnratio"] for r in TB["discretisation"]}
-chk("VI B", "ln ratio for (K_b, W_b) = (10,4), (10,6), (20,4), (20,6), (40,6); wide band", [14.23, 14.48, 14.68, 14.68, 14.95, 15.65], [dd[(10, 4.0)], dd[(10, 6.0)], dd[(20, 4.0)], dd[(20, 6.0)], dd[(40, 6.0)], TB["discretisation"][0]["nn_law"]], 0.006, "thermal_bulk.json discretisation")
-c5 = [r for r in kt if r["bulk_bath"]["T"] == 0.5]
-chk("VI C", "sigma_f for kappa = 0.05..0.5 (T_b=T_c)", [0.042, 0.044, 0.047, 0.049, 0.052], [r["f"]["sigma"] for r in c5], 6e-4, "kappa_Tb")
-chk("VI C", "dQf (1e-2)", [1.64, 1.11, 0.66, 0.47, 0.29], [100 * r["dQf"] for r in c5], 0.006, "kappa_Tb")
-chk("VI C", "sigma_f/dQf", [2.6, 4.0, 7.0, 10.4, 18.1], [r["f"]["sigma"] / r["dQf"] for r in c5], 0.06, "kappa_Tb")
-chk("VI C", "heat into the bulk bath: kappa=0.05 and 0.5", [0.026, 0.049], [-c5[0]["f"]["E"]["bulk"], -c5[-1]["f"]["E"]["bulk"]], 6e-4, "kappa_Tb f.E.bulk")
-chk("VI A", "isothermal sigma (max |sigma_iso| at T_b=T_c)", 1e-8, max(abs(r["iso"]["sigma"]) for r in c5), op="le", src="kappa_Tb")
-chk("VI A", "sigma >= 0 in all configurations (min)", -1e-9, min(r[c]["sigma"] for r in kt + TB["mu_sweep"] for c in "f r iso".split()), op="ge", src="thermal_bulk.json")
-ms = TB["mu_sweep"]
-chk("VI C", "sigma_f over the mu_b sweep", [0.047, 0.12, 0.34, 1.15, 3.2, 25.5], [r["f"]["sigma"] for r in ms], [6e-4, 6e-3, 6e-3, 6e-3, 0.06, 0.06], "mu_sweep")
-chk("VI C", "mean filling over the mu_b sweep", [0.50, 0.44, 0.38, 0.25, 0.12, 0.10], [r["f"]["n_mean"] for r in ms], 0.006, "mu_sweep")
-chk("Fig. 4(b) caption", "sigma_f(mu_b=-30)/sigma_f(mu_b=0), quoted as a factor", 500, ms[-1]["f"]["sigma"] / ms[0]["f"]["sigma"], 60, "mu_sweep")
-chk("Fig. 4(b) caption", "ln ratio quoted in the caption", 14.23, ms[0]["lnratio"], 0.006, "mu_sweep")
+order = [(10, 4.0), (10, 6.0), (20, 4.0), (20, 6.0), (40, 6.0)]
+test("VI B", "the five discretisations stored are (10,4), (10,6), (20,4), (20,6), (40,6)", sorted(dd) == sorted(order), len(dd), "discretisation")
+v = [dd[o] for o in order]
+pin("VI B", "ln ratio for the five discretisations and for the Lindblad loss", "=" + "$, $".join(f2(v[:4])) + f"$ and ${v[4]:.2f}$ for $(K_b,W_b/J)=(10,4)$, $(10,6)$, $(20,4)$, $(20,6)$ and $(40,6)$, against ${TB['discretisation'][0]['nn_law']:.2f}$", v + [TB["discretisation"][0]["nn_law"]], "discretisation")
+pin("VI B", "ripple of the loss rate for damping = spacing: 2 exp(-pi) in %", f"about $\\pm{100 * 2 * np.exp(-np.pi):.0f}\\%$", 200 * np.exp(-np.pi), "sum of Lorentzians of width equal to their spacing")
+ek = np.linspace(-4, 4, 160); dk = ek[1] - ek[0]; rp = [2 * np.sum(-np.imag(dk / (2 * np.pi) / (x - ek + 0.5j * dk))) for x in np.linspace(-1, 1, 2001)]
+test("VI B", "numerical ripple at K_b=160: kappa_eff/kappa within 1 +- 0.10 and not within 1 +- 0.05", max(abs(np.array(rp) - 1)) < 0.10 and max(abs(np.array(rp) - 1)) > 0.05, [min(rp), max(rp)], "direct sum")
+sg = [r["f"]["sigma"] for r in c5]; qf = [r["dQf"] for r in c5]; qb = [-r["f"]["E"]["bulk"] for r in c5]; kp = [r["kappa"] for r in c5]
+db = 1 / P["Tc"] - 1 / P["Th"]
+test("VI C", "kappa values are 0.05, 0.1, 0.2, 0.3, 0.5", kp == [0.05, 0.1, 0.2, 0.3, 0.5], kp, "kappa_Tb")
+test("VI C", "Eq. (cost): sigma_f = (1/Tc-1/Th)(dQf+Q_B), max residual < 1e-10", max(abs(s - db * (a + b_)) for s, a, b_ in zip(sg, qf, qb)) < 1e-10, max(abs(s - db * (a + b_)) for s, a, b_ in zip(sg, qf, qb)), "kappa_Tb")
+test("VI C", "isothermal currents vanish (max |E_alpha| < 1e-10)", max(abs(x) for r in c5 for x in r["iso"]["E"].values()) < 1e-10, max(abs(x) for r in c5 for x in r["iso"]["E"].values()), "kappa_Tb")
+pin("VI C", "sigma_f", "$\\sigma_f=" + "$, $".join(f2(sg[:4], 3))[0:] + f"$ and ${sg[4]:.3f}\\,J$", sg, "kappa_Tb")
+pin("VI C", "dQf (1e-2)", "$\\dQ_f=" + "$, $".join(f2([100 * x for x in qf[:4]])) + f"$ and ${100 * qf[4]:.2f}\\times10^{{-2}}J^2$", qf, "kappa_Tb")
+pin("VI C", "Q_B at the smallest and largest kappa", f"$Q_B$ grows from ${qb[0]:.3f}$ to ${qb[-1]:.3f}\\,J^2$", [qb[0], qb[-1]], "kappa_Tb")
+cost = [s / a for s, a in zip(sg, qf)]
+pin("VI C", "sigma_f/dQf", "$" + "$, $".join(f2(cost[:4], 1)) + f"$ and ${cost[4]:.1f}\\,J^{{-1}}$", cost, "kappa_Tb")
+pin("VI C", "lossless value 1/Tc - 1/Th", f"$1/T_c-1/T_h={db:.0f}\\,J^{{-1}}$", db, "params")
+cf_ = [b_ / a / k for a, b_, k in zip(qf, qb, kp)]
+pin("VI C", "Q_B/(dQf kappa), range", f"$Q_B/\\dQ_f=({min(cf_):.0f}$--${max(cf_):.0f})\\,\\kappa/J$ at $L={P['L']}$", [min(cf_), max(cf_)], "kappa_Tb")
+test("VI C", "mu_b values are 0, -0.5, -1, -2, -4, -30", [r["bulk_bath"]["mu"] for r in ms] == [0, -0.5, -1, -2, -4, -30], [r["bulk_bath"]["mu"] for r in ms], "mu_sweep")
+s_ = [r["f"]["sigma"] for r in ms]
+pin("VI C", "sigma_f over the mu_b sweep", f"$\\sigma_f={s_[0]:.3f}$, ${s_[1]:.2f}$, ${s_[2]:.2f}$, ${s_[3]:.2f}$, ${s_[4]:.1f}$ and ${s_[5]:.1f}\\,J$", s_, "mu_sweep")
+pin("VI C", "mean filling over the mu_b sweep", "$" + "$, $".join(f2([r["f"]["n_mean"] for r in ms[:5]])) + f"$ and ${ms[5]['f']['n_mean']:.2f}$ for the same ratio", [r["f"]["n_mean"] for r in ms], "mu_sweep")
+pin("Fig. 4(b) caption", "sigma_f(mu_b=-30)/sigma_f(0), one significant figure", f"about ${float(f'{s_[5] / s_[0]:.1g}'):.0f}$ times", s_[5] / s_[0], "mu_sweep")
+pin("Fig. 4(b) caption", "ln ratio", f"($\\ln={ms[0]['lnratio']:.2f}$)", ms[0]["lnratio"], "mu_sweep")
 
 
 def sig(onsite, Tb, L=16, K=6, phi=np.pi / 3):
@@ -175,68 +203,77 @@ def sig(onsite, Tb, L=16, K=6, phi=np.pi / 3):
     return entropy_production(m, lead_currents(m))
 
 
-rng = np.random.default_rng(3); dis = rng.uniform(-1, 1, 16); sym = dis.copy(); sym[8:] = dis[:8][::-1]
-chk("VI D", "mirror identity, clean chain: |sigma(T_b=T_c) - sigma(T_b=T_h)|", 1e-12, abs(sig(0.0, 0.5) - sig(0.0, 1.0)), op="le", src="package (as tests/test_thermal_bulk.py)")
-chk("VI D", "same with on-site disorder of width W_d = J (16 sites)", 3e-4, abs(sig(dis / 2, 0.5) - sig(dis / 2, 1.0)), 0.5e-4, "package")
-chk("VI D", "same with mirror-symmetric disorder", 1e-12, abs(sig(sym, 0.5) - sig(sym, 1.0)), op="le", src="package")
+cl = abs(sig(0.0, 0.5) - sig(0.0, 1.0))
+pin("VI D", "mirror identity, clean chain", f"agree to ${dec(cl)}J$ for the clean chain", cl, "package")
+g11 = max(abs((G := np.linalg.inv(e * np.eye(30) - chain_heff(30, kappa=0.2, phi=1.1, t2=t2)))[0, 0] - G[-1, -1]) for t2 in (0.0, 0.1, 0.3, 0.5) for e in np.linspace(-3, 3, 13))
+pin("VI D", "G_11 = G_LL with t2 up to 0.5", f"$G_{{11}}=G_{{LL}}$ holds to ${dec(g11)}$ for $t_2\\le0.5J$", g11, "package")
+dv = []
+for s in range(12):
+    dis = np.random.default_rng(s).uniform(-0.5, 0.5, 16); dv.append(abs(sig(dis, 0.5) - sig(dis, 1.0)))
+pin("VI D", "identity broken by on-site disorder W_d=J: min, max, median over twelve samples; sigma_f", f"between ${sci(min(dv))}J$ and ${sci(max(dv))}J$ over twelve samples (median ${sci(np.median(dv))}J$, for $\\sigma_f={sig(0.0, 0.5):.3f}J$)", [min(dv), max(dv), np.median(dv), sig(0.0, 0.5)], "package, seeds 0-11")
+dis = np.random.default_rng(0).uniform(-0.5, 0.5, 16); sym = dis.copy(); sym[8:] = dis[:8][::-1]
+pin("VI D", "mirror-symmetric disorder", f"Mirror-symmetric disorder restores it (${dec(abs(sig(sym, 0.5) - sig(sym, 1.0)))}J$)", abs(sig(sym, 0.5) - sig(sym, 1.0)), "package")
 
-# ---------------- Sec. VII ----------------
+# ================= Sec. VII =================
 on = DS["onsite"]
-chk("VII A", "R for kappa = 0.05, 0.1, 0.2 (every W_d)", [0.9604, 0.9992, 1.0000], [np.mean([r["R_mean"] for r in on if r["kappa"] == k]) for k in (0.05, 0.1, 0.2)], 5e-5, "disorder.json onsite")
-chk("VII A", "sample independence of the ln ratio (max deviation from the law)", 1e-14, max(r["ln_max_dev"] for r in on), op="le", src="onsite ln_max_dev")
-m1 = {r["Wd"]: r["Qf_median"] for r in on if r["kappa"] == 0.1}
-chk("VII A", "median dQf (1e-2) at kappa=0.1 for W_d = 0, 0.5, 1, 2, 3, 4", [1.62, 1.26, 0.61, 0.051, 0.0014, 0.000016], [100 * m1[w] for w in (0, 0.5, 1.0, 2.0, 3.0, 4.0)], [0.006, 0.006, 0.006, 0.0006, 0.00006, 0.000001], "onsite Qf_median")
-chk("VII A", "largest W_d with median dQf >= 1e-3 for all three kappa", 1.5, max(w for w in sorted(set(r["Wd"] for r in on)) if all(r["Qf_median"] >= 1e-3 for r in on if r["Wd"] == w)), 0, "onsite Qf_median")
+pin("VII A", "R for kappa = 0.05, 0.1, 0.2 (mean over all W_d)", "$\\R=" + "$, $".join(f2([np.mean([r["R_mean"] for r in on if r["kappa"] == k]) for k in (0.05, 0.1)], 4)) + f"$ and ${np.mean([r['R_mean'] for r in on if r['kappa'] == 0.2]):.4f}$", [np.mean([r["R_mean"] for r in on if r["kappa"] == k]) for k in (0.05, 0.1, 0.2)], "disorder.json onsite")
+pin("VII A", "largest deviation of ln ratio from the law over all samples", f"sample independent to ${dec(max(r['ln_max_dev'] for r in on))}$", max(r["ln_max_dev"] for r in on), "onsite")
+m1 = {r["Wd"]: 100 * r["Qf_median"] for r in on if r["kappa"] == 0.1}
+pin("VII A", "median dQf (1e-2) at kappa=0.1", f"${m1[0]:.2f}$, ${m1[0.5]:.2f}$, ${m1[1.0]:.2f}$, ${m1[2.0]:.3f}$, ${m1[3.0]:.4f}$ and ${m1[4.0]:.6f}\\times10^{{-2}}J^2$", [m1[x] for x in (0, 0.5, 1.0, 2.0, 3.0, 4.0)], "onsite")
+wmax = max(w_ for w_ in sorted(set(r["Wd"] for r in on)) if all(r["Qf_median"] >= 1e-3 for r in on if r["Wd"] == w_))
+pin("VII A", "largest stored W_d with median dQf >= 1e-3 for all three kappa", f"$W_d\\lesssim{wmax:.1f}J$", wmax, "onsite")
 ld = {(r["kappa"], r["Wd"], r["L"]): r["lnQf_mean"] for r in DS["Ldep"]}
-chk("VII A / Table III", "forward decay rates (rows kappa = 0, 0.05, 0.2; columns W_d = 0.5, 1, 2)", [0.006, 0.020, 0.055, 0.017, 0.034, 0.090, 0.027, 0.044, 0.107],
-    [(ld[(k, w, 10)] - ld[(k, w, 80)]) / 70 for k in (0.0, 0.05, 0.2) for w in (0.5, 1.0, 2.0)], 6e-4, "disorder.json Ldep")
+rate = lambda k, w_: (ld[(k, w_, 10)] - ld[(k, w_, 80)]) / 70
+for k, lab in ((0.0, "$\\kappa=0$"), (0.05, "$\\kappa=0.05J$"), (0.2, "$\\kappa=0.2J$")):
+    pin("Table III", f"forward decay rates, kappa={k}", lab + " & " + " & ".join(f2([rate(k, w_) for w_ in (0.5, 1.0, 2.0)], 3)), [rate(k, w_) for w_ in (0.5, 1.0, 2.0)], "disorder.json Ldep")
+clean = {k: (np.log(delta_heat(chain_heff(10, kappa=k), 1.0, 0.5)[0]) - np.log(delta_heat(chain_heff(80, kappa=k), 1.0, 0.5)[0])) / 70 for k in (0.0, 0.05, 0.2)}
+exc = {w_: [100 * (rate(k, w_) / (clean[k] - clean[0.0] + rate(0.0, w_)) - 1) for k in (0.05, 0.2)] for w_ in (0.5, 1.0, 2.0)}
+pin("VII A", "excess of the combined rate over loss + Anderson, in %", f"within ${math.ceil(max(abs(x) for x in exc[0.5]))}\\%$ for $W_d=0.5J$ and within ${math.ceil(max(abs(x) for x in exc[1.0]))}\\%$ for $W_d=J$; for $W_d=2J$ the combined rate exceeds their sum by ${min(exc[2.0]):.0f}$--${max(exc[2.0]):.0f}\\%$", exc[0.5] + exc[1.0] + exc[2.0], "Ldep + package")
 bd = {(r["kind"], r["L"]): r for r in DS["bond"]}
-chk("VII B", "sum rule: max deviation over samples", 3e-14, max(r["max_dev_from_sum_rule"] for r in DS["bond"]), op="le", src="disorder.json bond")
-chk("VII B", "kappa spread: means (L=20,40,80)", [3.75, 7.85, 15.83], [bd[("kappa", L)]["ln_mean"] for L in (20, 40, 80)], 0.006, "bond")
-chk("VII B", "clean values", [3.80, 7.81, 15.81], [bd[("kappa", L)]["clean"] for L in (20, 40, 80)], 0.006, "bond")
-chk("VII B", "kappa spread: standard deviations", [0.43, 0.55, 0.88], [bd[("kappa", L)]["ln_std"] for L in (20, 40, 80)], 0.006, "bond")
-chk("VII B", "phase spread: mean at L=40, clean x sin(1), sin(1)", [6.56, 6.57, 0.84], [bd[("phi", 40)]["ln_mean"], bd[("phi", 40)]["clean"] * np.sin(1), np.sin(1)], 0.006, "bond")
-chk("VII B", "phase spread: standard deviations (min, max)", [0.13, 0.25], [min(bd[("phi", L)]["ln_std"] for L in (20, 40, 80)), max(bd[("phi", L)]["ln_std"] for L in (20, 40, 80))], 0.006, "bond")
-chk("VII B", "random chirality: means", [-0.07, -0.04, 0.16], [bd[("sign", L)]["ln_mean"] for L in (20, 40, 80)], 0.006, "bond")
-chk("VII B", "random chirality: standard deviations", [0.91, 1.34, 1.77], [bd[("sign", L)]["ln_std"] for L in (20, 40, 80)], 0.006, "bond")
+pin("VII B", "sum rule: largest deviation over all samples; number of samples (9 sets of 100)", f"verified to ${sci(max(r['max_dev_from_sum_rule'] for r in DS['bond']), 'up')}$ on ${100 * len(DS['bond'])}$ random samples", max(r["max_dev_from_sum_rule"] for r in DS["bond"]), "disorder.json bond; scripts/run_disorder.py")
+t3 = lambda kind, key, n=2: f2([bd[(kind, L)][key] for L in (20, 40, 80)], n)
+pin("VII B", "kappa spread: means and clean values", f"(${t3('kappa', 'ln_mean')[0]}$, ${t3('kappa', 'ln_mean')[1]}$ and ${t3('kappa', 'ln_mean')[2]}$ against the clean ${t3('kappa', 'clean')[0]}$, ${t3('kappa', 'clean')[1]}$ and ${t3('kappa', 'clean')[2]}$", [bd[("kappa", L)]["ln_mean"] for L in (20, 40, 80)], "bond")
+pin("VII B", "kappa spread: standard deviations", f"with standard deviations ${t3('kappa', 'ln_std')[0]}$, ${t3('kappa', 'ln_std')[1]}$ and ${t3('kappa', 'ln_std')[2]}$", [bd[("kappa", L)]["ln_std"] for L in (20, 40, 80)], "bond")
+pin("VII B", "phase spread at L=40", f"(${bd[('phi', 40)]['ln_mean']:.2f}$ against ${bd[('phi', 40)]['clean']:.2f}\\times{np.sin(1):.2f}={bd[('phi', 40)]['clean'] * np.sin(1):.2f}$", bd[("phi", 40)]["ln_mean"], "bond")
+ps = [bd[("phi", L)]["ln_std"] for L in (20, 40, 80)]
+pin("VII B", "phase spread: standard deviations", f"with standard deviations ${min(ps):.2f}$--${max(ps):.2f}$", ps, "bond")
+pin("VII B", "random chirality: means", f"The means are ${t3('sign', 'ln_mean')[0]}$, ${t3('sign', 'ln_mean')[1]}$ and ${t3('sign', 'ln_mean')[2]}$", [bd[("sign", L)]["ln_mean"] for L in (20, 40, 80)], "bond")
+pin("VII B", "random chirality: standard deviations", f"the standard deviations ${t3('sign', 'ln_std')[0]}$, ${t3('sign', 'ln_std')[1]}$ and ${t3('sign', 'ln_std')[2]}$", [bd[("sign", L)]["ln_std"] for L in (20, 40, 80)], "bond")
 nd = {(r["t2"], r["Wd"]): r for r in DS["nnn"]}
-chk("VII C", "t2=0.3, kappa=0.2: means for W_d = 0.5, 1, 2 and clean", [10.12, 9.71, 9.42, 10.31], [nd[(0.3, w)]["ln_mean"] for w in (0.5, 1.0, 2.0, 0)], 0.006, "disorder.json nnn")
-chk("VII C", "their standard deviations", [0.11, 0.19, 0.30], [nd[(0.3, w)]["ln_std"] for w in (0.5, 1.0, 2.0)], 0.006, "nnn")
+pin("VII C", "t2=0.3, kappa=0.2 with on-site disorder", "=" + "$, $".join(f"{nd[(0.3, w_)]['ln_mean']:.2f}\\pm{nd[(0.3, w_)]['ln_std']:.2f}" for w_ in (0.5, 1.0)) + f"$ and ${nd[(0.3, 2.0)]['ln_mean']:.2f}\\pm{nd[(0.3, 2.0)]['ln_std']:.2f}$", [nd[(0.3, w_)]["ln_mean"] for w_ in (0.5, 1.0, 2.0)], "disorder.json nnn")
+pin("VII C", "clean value", f"clean value ${nd[(0.3, 0)]['ln_mean']:.2f}$", nd[(0.3, 0)]["ln_mean"], "nnn")
 
-# ---------------- Sec. VIII ----------------
+# ================= Sec. VIII =================
+def aux_heff(L, kap, Ga, phi=np.pi / 2, Gamma=1.0):
+    """chain sites 0..L-1 plus one auxiliary mode per bond, coupling g[a^dag(c_j + e^{i phi} c_{j+1}) + h.c.], kappa = 4 g^2/Ga"""
+    g = np.sqrt(kap * Ga / 4); N = 2 * L - 1; h = np.zeros((N, N), complex)
+    for j in range(L - 1):
+        a = L + j; h[j, j + 1] = h[j + 1, j] = -J
+        h[a, j] = h[j, a] = g; h[a, j + 1] = g * np.exp(1j * phi); h[j + 1, a] = g * np.exp(-1j * phi); h[a, a] = -0.5j * Ga
+    h[0, 0] -= 0.5j * Gamma; h[L - 1, L - 1] -= 0.5j * Gamma
+    return h
+
+
+def aux_ratio(L, kap, Ga, ne=4001):
+    h = aux_heff(L, kap, Ga); eps = np.linspace(-4, 4, ne); f = np.empty(ne); r = np.empty(ne)
+    for n, e in enumerate(eps):
+        G = np.linalg.inv(e * np.eye(len(h)) - h); f[n] = abs(G[L - 1, 0]) ** 2; r[n] = abs(G[0, L - 1]) ** 2
+    w_ = eps * (fermi(eps, 1.0) - fermi(eps, 0.5))
+    return np.log(np.trapezoid(w_ * f, eps) / np.trapezoid(w_ * r, eps)) / (2 * (L - 1) * inv_xi(kap))
+
+
+ar = [100 * aux_ratio(28, 0.1, Ga) for Ga in (20.0, 10.0, 4.0, 1.0)]
+pin("VIII", "thermal ln ratio with explicit auxiliary modes, % of the law, Gamma_a = 20J, 10J, 4J, J (kappa=0.1, L=28)", f"${ar[0]:.0f}\\%$ of the value of Eq.~(\\ref{{eq:law}}) for $\\Gamma_a=20J$, ${ar[1]:.0f}\\%$ for $\\Gamma_a=10J$, ${ar[2]:.0f}\\%$ for $\\Gamma_a=4J$ and ${ar[3]:.0f}\\%$ for $\\Gamma_a=J$", ar, "package (explicit auxiliary modes)")
+G = np.linalg.inv(-aux_heff(28, 0.1, 20.0)); test("VIII", "the printed coupling gives the direction of Eq. (1): ln T_RL/T_LR > 0 at eps=0", np.log(abs(G[27, 0]) / abs(G[0, 27])) > 0, 2 * np.log(abs(G[27, 0]) / abs(G[0, 27])), "package")
 need = lambda k: int(np.ceil(np.arctanh(0.99) / inv_xi(k) + 1))
-chk("VIII / Table IV", "L needed for R>0.99 at kappa/J = 0.2 and 0.05", [15, 54], [need(0.2), need(0.05)], 0, "law")
-chk("VIII", "kappa/2pi (Hz) for J/2pi = 0.5 kHz and kappa/J = 0.05, 0.2", [25, 100], [500 * 0.05, 500 * 0.2], 0, "arithmetic")
-chk("VIII / Table IV", "kappa/2pi = 4 g^2/Gamma_a (MHz) for g = 1.1, 2.2 MHz, Gamma_a = 10 MHz", [0.5, 2.0], [4 * 1.1 ** 2 / 10, 4 * 2.2 ** 2 / 10], 0.07, "arithmetic")
-chk("VIII / Table IV", "kappa/J for kappa/2pi = 0.5, 2 MHz and J/2pi = 10 MHz", [0.05, 0.2], [0.5 / 10, 2 / 10], 0, "arithmetic")
+pin("Table IV", "L needed for R>0.99 at kappa/J = 0.2 and 0.05", f"$L$ for $\\R>0.99$ & {need(0.2)}--{need(0.05)}", [need(0.2), need(0.05)], "law")
+gmhz = [np.sqrt(k * 10 * 200 / 4) for k in (0.05, 0.2)]
+pin("VIII / Table IV", "g/2pi = sqrt(kappa Gamma_a/4) in MHz for kappa/2pi = 0.5, 2 MHz and Gamma_a/2pi = 200 MHz", f"$g/2\\pi$ & {gmhz[0]:.0f}--{gmhz[1]:.0f} MHz", gmhz, "arithmetic")
+pin("VIII", "same in the text", f"$g=2\\pi\\times{gmhz[0]:.0f}$--${gmhz[1]:.0f}$~MHz gives $\\kappa=2\\pi\\times{0.05 * 10:.1f}$--${0.2 * 10:.0f}$~MHz", gmhz, "arithmetic")
+pin("VIII", "kappa/2pi (Hz) for J/2pi = 0.5 kHz and kappa/J = 0.05, 0.2", f"$\\kappa=2\\pi\\times{500 * 0.05:.0f}$--${500 * 0.2:.0f}$~Hz", [25, 100], "arithmetic")
+pin("VIII", "L at kappa/J=0.2", f"$L\\simeq{need(0.2)}$ sites at $\\kappa/J=0.2$", need(0.2), "law")
 
-# ---------------- the quoted values above must be the ones printed in the manuscript ----------------
-TEXFILE = os.path.join(ROOT, "paper", "prb", "main.tex")  # not distributed with the public repository
-TEX = open(TEXFILE).read() if os.path.exists(TEXFILE) else None
-SNIPPETS = [r"(L-1)/\xi>2.65", r"$\R=0.992$", r"$45\%$ of its lossless value", r"agree within $6\%$", r"$28$--$38\%$", r"$15.65\to8.11$", r"stays above $0.97$",
-            r"1.347 & 1.412 & 1.462 & 1.5033", r"$+16.8\%$ & $+7.7\%$ & $+2.6\%$ & $+0.03\%$", r"$\ln(\dQ_f/\dQ_r)=1.5003$", r"4.918\times10^{-3}J^2$",
-            r"$+0.045$ ($L=12$) and $-0.038$ ($L=16$)", r"at most $0.011$", r"$0.03$ at $\kappa=0.1J$, and $0.08$", r"$7\times10^{-4}J^2$", r"$6\times10^{-4}J^2$",
-            r"$3.8\times10^{-4}J^2$ to $1.5\times10^{-6}J^2$", r"$\R\ge0.68$--$0.94$", r"from $1.10$ to $0.63\times10^{-2}J^2$", r"from $0.70$ to $0.33\times10^{-2}J^2$",
-            r"slope is $0.0975$ against the free-fermion $0.1000$", r"is $-0.42$ at both", r"slope is $0.207$ against $0.200$", r"$\Delta_V=-0.54$ and $-0.52$",
-            r"0.055$, $0.066$, $0.046$, $0.043$ ($\pm0.013$; exact $0.060$)", r"$0.096$, $0.101$, $0.125$, $0.094$ ($\pm0.019$; exact $0.100$)", r"$25$--$35\%$",
-            r"$\Delta_V=-0.54\pm0.08$", r"($+0.001$ against $+0.045$)", r"0.05 & 16 & 1.5003 & 1.5033 & 1.083 & $-0.42$", r"0.05 & 20 & 1.9004 & --- & 1.473 & $-0.43$",
-            r"0.1 & 12 & 2.2018 & 2.247 & 1.704 & $-0.54$", r"0.1 & 16 & 3.0025 & 2.964 & 2.448 & $-0.52$", r"0.1 (bath) & 12 & 2.2018 & 2.203 & 1.662 & $-0.54$",
-            r"$2\times10^{-13}J^2$", r"14.23$, $14.48$, $14.68$ and $14.95$", r"wide-band value $15.65$", r"0.042$, $0.044$, $0.047$, $0.049$ and $0.052\,J$",
-            r"1.64$, $1.11$, $0.66$, $0.47$ and $0.29\times10^{-2}J^2$", r"$2.6$, $4.0$, $7.0$, $10.4$ and $18.1\,J^{-1}$", r"from $0.026$ to $0.049\,J^2$",
-            r"0.047$, $0.12$, $0.34$, $1.15$, $3.2$ and $25.5\,J$", r"$0.50$, $0.44$, $0.38$, $0.25$, $0.12$ and $0.10$", r"about $500$ times", r"($\ln=14.23$)",
-            r"$3\times10^{-4}J$ for $W_d=J$", r"$\R=0.9604$, $0.9992$ and $1.0000$", r"$1.62$, $1.26$, $0.61$, $0.051$, $0.0014$ and $0.000016\times10^{-2}J^2$", r"$W_d\lesssim1.5J$",
-            r"$\kappa=0$ & 0.006 & 0.020 & 0.055", r"$\kappa=0.05J$ & 0.017 & 0.034 & 0.090", r"$\kappa=0.2J$ & 0.027 & 0.044 & 0.107",
-            r"($3.75$, $7.85$ and $15.83$ against the clean $3.80$, $7.81$ and $15.81$", r"$0.43$, $0.55$ and $0.88$", r"($6.56$ against $7.81\times0.84=6.57$", r"$0.13$--$0.25$",
-            r"$-0.07$, $-0.04$ and $0.16$", r"$0.91$, $1.34$ and $1.77$", r"10.12\pm0.11$, $9.71\pm0.19$ and $9.42\pm0.30$", r"clean value $10.31$",
-            r"15--54 & 15--54", r"$g=2\pi\times1.1$--$2.2$~MHz", r"$\kappa=2\pi\times25$--$100$~Hz", r"about $4\%$ of the slope"]
-SNIPPETS += [r"better than $2\times10^{-11}$", r"$2\times10^{-6}$ at $e^{72}$", r"predicted logarithm $96$", r"$3\times10^{-14}$ on $10^2$", r"sample independent to $10^{-14}$", r"$K=80$ and $160$ for checks"]
-missing = [x for x in SNIPPETS if x not in TEX] if TEX is not None else []
-for x in missing:
-    rows.append(f"| text | quoted value not found verbatim in main.tex: `{x}` | | | paper/prb/main.tex | **FAIL** |")
-fails += len(missing)
-rows.append(f"| text | {len(SNIPPETS) - len(missing)} of {len(SNIPPETS)} quoted strings found verbatim in main.tex | | | paper/prb/main.tex | {'OK' if not missing else '**FAIL**'} |" if TEX is not None else "| text | manuscript source not present: verbatim check skipped | | | paper/prb/main.tex | — |")
-
-print("| Section | Quantity | Quoted in the manuscript | Recomputed | Source | Result |\n|---|---|---|---|---|---|")
+print("| Section | Quantity | String generated from the data (must be printed in main.tex) | Recomputed value | Source | Result |\n|---|---|---|---|---|---|")
 print("\n".join(rows))
 print(f"\n{len(rows)} rows, {fails} failed.")
 sys.exit(1 if fails else 0)

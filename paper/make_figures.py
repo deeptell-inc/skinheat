@@ -167,11 +167,13 @@ def fig4():
     a = ax[0]
     rows = [r for r in T["kappa_Tb"] if r["bulk_bath"]["T"] == 0.5 and r["bulk_bath"]["mu"] == 0.0]
     kap = np.array([r["kappa"] for r in rows]); cost = np.array([r["f"]["sigma"] / r["dQf"] for r in rows])
-    a.plot(kap, cost, "o-", color="k"); a.plot(kap, cost[0] / kap[0] * kap, "k:", lw=0.6)
+    db = 1 / T["params"]["Tc"] - 1 / T["params"]["Th"]                      # lossless value of sigma_f/dQf
+    ident = np.array([db * (1 - r["f"]["E"]["bulk"] / r["dQf"]) for r in rows])  # (1/Tc - 1/Th)(1 + Q_B/dQf)
+    a.plot(kap, cost, "o-", color="k"); a.plot(kap, ident, "x", color="C0", ms=7, mew=1.0); a.axhline(db, color="k", ls="--", lw=0.6)
     a.set_xlabel(r"$\kappa/J$"); a.set_ylabel(r"$\sigma_f/\delta Q_f\ \ (1/J)$"); a.set_xlim(0, 0.55); a.set_ylim(0, 20)
     a2 = a.twinx(); a2.plot(kap, [r["dQf"] * 1e2 for r in rows], "s-", color="C3")
     a2.set_ylabel(r"$\delta Q_f\ (10^{-2}J^2/\hbar)$", color="C3"); a2.tick_params(axis="y", colors="C3"); a2.set_ylim(0, 2)
-    a.text(0.97, 0.42, r"$T_b=T_c$, $\mu_b=0$, $L=40$" + "\n" + r"dotted: $\propto\kappa\propto1/\xi$", transform=a.transAxes, va="top", ha="right", fontsize=6.5)
+    a.text(0.19, 0.98, r"$T_b=T_c$, $\mu_b=0$, $L=40$" + "\n" + r"crosses: $(T_c^{-1}-T_h^{-1})(1+Q_B/\delta Q_f)$" + "\n" + r"dashed: $T_c^{-1}-T_h^{-1}$", transform=a.transAxes, va="top", ha="left", fontsize=6.5)
     label(a, "(a)")
     b = ax[1]; rows = T["mu_sweep"]; mu = np.array([-r["bulk_bath"]["mu"] for r in rows])
     b.plot(mu, [r["f"]["sigma"] for r in rows], "o-", color="k"); b.set_yscale("log"); b.set_xscale("symlog", linthresh=1.0)

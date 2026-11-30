@@ -421,3 +421,4 @@ G_LL = (P G P)_11 = (G^T)_11 = G_11 → 端の反射率が厳密に等しい。�
 - アブストラクト・序論・結論のエントロピーの文を「無損失値からの相対的な超過が 1/ξ（κ）にほぼ比例」に統一（「係数が比例」は不正確だった）。相互作用の文には κ=0.05J を明記。
 - **残っている古い版**: PRL 版の Letter・SM（`paper/main.tex`、`paper/sm.tex`、`paper/submission-bundle/`）と arXiv 用バンドルは撤回した主張のまま。Zenodo の tarball は `paper/main.pdf`・`paper/sm.pdf`（旧 Letter）も含む構成なので、新版を作る前に除外するか差し替える必要がある。
 - **2026-11-30 著者判断**: 本文から外した低精度の計算（χ=128 サーベイ系列、κ=0.1 系列、κ=0.2 のスループット、T=∞ 浴との比較）は外したままとする。データはリポジトリに残す。
+- **2026-11-30 Zenodo v0.2.0 の準備**（発行はしていない）: 版を 0.2.0 に上げた（`pyproject.toml`、`zenodo/submission.json`・`CITATION.cff`・`README.md`、文献 [52] の表記）。`make zenodo` が `skinheat-v0.2.0.tar.gz`（3.6 MB、370 項目）を作り、メタデータをオフラインで検証する。中身は パッケージ・スクリプト・テスト・results（t=100 系列 63 本を含む）・図と図の生成スクリプトのみ。原稿（.tex、PDF、paper/prb、旧 Letter・SM）、ログ、チェックポイント、NOTES.md は入れていない。展開した複製で解析 2 本と図の再生成が通り、`beyond_nn.json` が一致することを確認。発行は既存レコード 23801927 の「新しい版」として著者が行う（`zenodo-deposit --production --new-version 23801927` で下書き → Zenodo の画面で公開）。

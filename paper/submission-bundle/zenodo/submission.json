@@ -1,7 +1,7 @@
 {
   "upload_type": "software",
   "title": "skinheat: code and data for 'Exact exponential heat rectification from the Liouvillian skin effect'",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "creators": [
     {
       "name": "Wakaura, Hikaru",
@@ -12,7 +12,7 @@
       "affiliation": "QIRI (Quantum Integrated Research Institute Inc.), Tokyo, Japan"
     }
   ],
-  "description": "Python package (Gaussian quadratic-Lindbladian solver, non-Hermitian Landauer transmissions, superfermion matrix-product-state Lindblad solver), reproduction scripts, test suite, all result files and the figure generator for the Letter 'Exact exponential heat rectification from the Liouvillian skin effect' (H. Wakaura and T. Tanimae). Every figure of the Letter and its Supplemental Material regenerates from the included JSON data with paper/make_figures.py.",
+  "description": "Python package (Gaussian quadratic-Lindbladian solver, non-Hermitian Landauer transmissions, superfermion matrix-product-state Lindblad solver), reproduction scripts, test suite, all result files and the figure generator for the article 'Exact exponential heat rectification from the Liouvillian skin effect' (H. Wakaura and T. Tanimae). Every figure of the article regenerates from the included JSON data with paper/make_figures.py. Version 0.2.0 adds the matrix-product-state series for the interacting chain that the article uses (kappa = 0.05, L = 12, 16, 20, bond dimensions 128, 192 and 256, all runs to t = 100) with its analysis scripts, and replaces Figs. 3 and 4(a). The statement of version 0.1.0 that the interaction does not renormalise the skin length is not supported by this series and is withdrawn.",
   "keywords": [
     "non-Hermitian skin effect",
     "Liouvillian skin effect",
@@ -25,7 +25,7 @@
   "access_right": "open",
   "language": "eng",
   "files": [
-    "skinheat-v0.1.0.tar.gz"
+    "skinheat-v0.2.0.tar.gz"
   ],
   "related_identifiers": [
     {

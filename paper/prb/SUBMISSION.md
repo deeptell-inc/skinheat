@@ -20,7 +20,7 @@ Regular article for Physical Review B, built from the PRL Letter and its Supplem
 - [x] `make check`: every quoted number recomputed from the data and found in `main.tex` (see `number-check.md`)
 - [ ] Authors: read the final PDF and redo the verification stated in the AI use disclosure (the text changed on 2026-11-27 and 2026-11-30)
 - [ ] Authors: confirm the changed experimental proposal (Sec. VIII, Table IV) and the withdrawal of the claim on interactions
-- [ ] Zenodo: a new version must be published before submission. Record 23801927 (2026-10-30) holds the old figures and numbers and the LaTeX sources; the new tarball must contain the t = 100/J runs (`../submission-bundle/zenodo/make_deposit.sh`, version number to be raised)
+- [ ] Zenodo: a new version must be published before submission. Record 23801927 (2026-10-30) holds the old figures and numbers and the LaTeX sources; the tarball for version 0.2.0 is prepared (`make zenodo` builds `../submission-bundle/zenodo/skinheat-v0.2.0.tar.gz` with the t = 100/J runs, without manuscript files, and validates the metadata offline). Publishing it as a new version of the existing record is the authors' step; the article cites the concept DOI and names v0.2.0
 - [ ] GitHub: local commits since 2026-11-27 are not pushed
 - [ ] arXiv: after publication (submission limit)
 - [ ] Confirm the current affiliations of the suggested referees (Yoshida, Yokomizo in particular) in the submission form

@@ -37,7 +37,7 @@ Every figure is drawn from `results/*.json` by `paper/make_figures.py` (`make fi
 |---|---|---|
 | Fig. 1 | exact law, scaling collapse, rectification vs throughput | `scripts/run_deltaT_rectification.py` → `results/deltaT_rectification.json` |
 | Fig. 2 | next-nearest-neighbour hopping: energy-resolved asymmetry, non-Bloch exponent, winding | `scripts/run_beyond_nn.py` → `results/beyond_nn.json["nnn"]` |
-| Fig. 3 | interacting chain (MPS, χ = 128/256) | `scripts/run_beyond_nn_tebd.py run …` (launchers in `results/beyond_nn_runs/launch*.sh`), `… merge`, `scripts/analyze_chi.py` → `results/beyond_nn.json["interacting_*", "chi256_*", "gain_bath_V"]` |
+| Fig. 3 | interacting chain at κ = 0.05, V = 0 and 2 (MPS, χ = 128/192/256, all runs to t = 100) | `results/beyond_nn_runs/launch_t100.sh` (`scripts/run_beyond_nn_tebd.py run …`) → `results/beyond_nn_runs/*_t100.json`; `scripts/analyze_t100.py --write` (estimator fixed before the runs finished) and `scripts/analyze_t100_posthoc.py --write` (diagnostics by response, written afterwards) → `results/beyond_nn.json["slope_t100", "t100_posthoc"]`. The other entries of `beyond_nn.json` and the other run files are earlier runs of lower precision that the article does not use |
 | Fig. 4 | finite-temperature bath and entropy production; on-site and bond disorder | `scripts/run_thermal_bulk.py` → `results/thermal_bulk.json`; `scripts/run_disorder.py` → `results/disorder.json` |
 
 `results/beyond_nn_runs/*.json` hold the time series and final values of every MPS run (file names encode L, V, configuration f/r/iso, κ, χ, dt). `results/NOTES.md` is the lab notebook (Japanese). `scripts/run_response.py` implements a direct linear-response method that was tested and not used for the paper.

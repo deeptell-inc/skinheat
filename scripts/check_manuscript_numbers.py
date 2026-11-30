@@ -158,8 +158,102 @@ c6 = LindbladMPS(m6, pos=layout(6, 4)).evolve(30, dt=0.05, chi=64).currents()
 dE6 = max(abs(c6[a]["E"] - g6[a]["E"]) for a in "LR"); dN6 = max(abs(c6[a]["N"] - g6[a]["N"]) for a in "LR")
 pin("V A", "MPS propagation at V=0 (L=6, K=4, kappa=0.2, t=30) against the Lyapunov solution: energy and particle currents, upper bounds",
     f"to ${sci(dE6, 'up')}J^2$ in the energy currents and to ${sci(dN6, 'up')}J$ in the particle currents", [dE6, dN6], "package (as tests/test_tebd_vs_gauss.py)")
-if "XX" in TEX:
-    test("V", "placeholders XX... left in the manuscript (Sec. V numbers not yet inserted)", False, TEX.count("XX"), "main.tex")
+test("V", "no placeholder XXSLOPE... left in the manuscript", "XXSLOPE" not in TEX, TEX.count("XXSLOPE"), "main.tex")
+# --- t=100 series (kappa=0.05; window (40,100]), recomputed from the raw run files
+RUNS = os.path.join(ROOT, "results", "beyond_nn_runs"); LS5, CH5 = (12, 16, 20), (128, 192, 256)
+run5 = lambda L, V, c, chi, dt: json.load(open(f"{RUNS}/L{L}_V{V}_{c}_k0.05_chi{chi}_dt{dt}_t100.json"))
+
+
+def resp5(L, V, chi, dt=0.05):
+    T = {c: {round(x["t"], 6): x for x in run5(L, V, c, chi, dt)["trace"] if 40 + 1e-6 < x["t"] <= 100 + 1e-6} for c in ("f", "r", "iso")}
+    ts = sorted(T["f"]); assert len(ts) == 30 and ts == sorted(T["r"]) == sorted(T["iso"])
+    return np.mean([-(T["f"][t]["ER"] - T["iso"][t]["ER"]) for t in ts]), np.mean([-(T["r"][t]["EL"] - T["iso"][t]["EL"]) for t in ts])
+
+
+def exact5(L):
+    g = {c: run5(L, 0.0, c, 256, 0.05)["gauss"] for c in ("f", "r", "iso")}
+    return -(g["f"]["R"]["E"] - g["iso"]["R"]["E"]), -(g["r"]["L"]["E"] - g["iso"]["L"]["E"])
+
+
+EX = {L: exact5(L) for L in LS5}; M0 = {(L, c): resp5(L, 0.0, c) for L in LS5 for c in CH5}; M2 = {(L, c): resp5(L, 2.0, c) for L in LS5 for c in CH5}
+lnr = lambda fr: float(np.log(fr[0] / fr[1])); pc = lambda x, n=1: f"${100 * x:+.{n}f}\\%$"
+lst = lambda xs: ", ".join(xs[:-1]) + " and " + xs[-1]
+pin("Table I", "exact ln ratio at kappa=0.05, L=12, 16, 20", "$" + "$, $".join(f"{lnr(EX[L]):.4f}" for L in LS5[:2]) + f"$ and ${lnr(EX[20]):.4f}$", [lnr(EX[L]) for L in LS5], "raw runs (gauss field)")
+for L in LS5:
+    for c in CH5:
+        e = [M0[L, c][0] / EX[L][0] - 1, M0[L, c][1] / EX[L][1] - 1, lnr(M0[L, c]) - lnr(EX[L])]
+        pin("Table I", f"V=0 calibration, L={L}, chi={c}: dQf error, dQr error, ln r - exact", f"{L} & {c} & {pc(e[0])} & {pc(e[1])} & ${e[2]:+.3f}$", e, "raw runs")
+ef = max(abs(M0[k][0] / EX[k[0]][0] - 1) for k in M0)
+pin("V B", "V=0: forward response error, upper bound over all L and chi", f"within ${math.ceil(1000 * ef) / 10:.1f}\\%$", ef, "raw runs")
+for c in (128, 192):
+    e = [M0[L, c][1] / EX[L][1] - 1 for L in LS5]
+    pin("V B", f"V=0: reverse response error range at chi={c}", f"by ${100 * min(e):.0f}$--${100 * max(e):.0f}\\%$ at $\\chi={c}$", e, "raw runs")
+e = [M0[L, 256][1] / EX[L][1] - 1 for L in LS5]
+pin("V B", "V=0: reverse response error at chi=256, upper bound", f"within ${math.ceil(1000 * max(map(abs, e)) - 1e-6) / 10:.1f}\\%$ of the exact value at $\\chi=256$", e, "raw runs")
+e = [lnr(M0[L, 256]) - lnr(EX[L]) for L in LS5]
+pin("V B", "V=0: ln r - exact at chi=256", lst([f"${x:+.3f}$" for x in e]), e, "raw runs")
+H = {L: resp5(L, 2.0, 192, 0.025) for L in LS5}
+e = [max(abs(H[L][i] / M2[L, 192][i] - 1) for L in LS5) for i in (0, 1)] + [max(abs(lnr(H[L]) - lnr(M2[L, 192])) for L in LS5)]
+pin("V B", "halving dt at chi=192, V=2J: max change of dQf, dQr, ln r (upper bounds)",
+    f"by at most ${math.ceil(1000 * e[0]) / 10:.1f}\\%$, the reverse response by at most ${math.ceil(1000 * e[1]) / 10:.1f}\\%$ and the logarithmic ratio by at most ${math.ceil(1000 * e[2]) / 1000:.3f}$", e, "raw runs")
+pin("V B", "exact dQr/dQf at L=20", f"at least ${EX[20][1] / EX[20][0]:.2f}$", EX[20][1] / EX[20][0], "raw runs (gauss field)")
+for c in (256, 192):
+    e = [M2[L, c][0] / M0[L, c][0] - 1 for L in LS5]
+    pin("V C", f"forward response at V=2J against V=0, chi={c}", lst([f"${-100 * x:.1f}\\%$" for x in e]), e, "raw runs")
+e = [abs(M2[L, 256][0] / M0[L, 256][0] - M2[L, 192][0] / M0[L, 192][0]) for L in LS5]
+pin("V C", "forward reduction: chi=192 against chi=256, upper bound in percentage points", f"within ${math.ceil(1000 * max(e)) / 10:.1f}$ percentage points", e, "raw runs")
+e = [M2[L, c][0] / M0[L, c][0] - 1 for L in LS5 for c in (192, 256)]
+sn = f"lowers the forward response by ${-100 * max(e):.0f}$--${-100 * min(e):.0f}\\%$"
+pin("V C", "forward reduction range over L and chi = 192, 256", sn, e, "raw runs")
+test("abstract, I, IX", "the same range is printed in the abstract, the introduction and the conclusion", TEX.count(sn) == 3, TEX.count(sn), "main.tex")
+for c in (256, 192):
+    e = [M2[L, c][1] / EX[L][1] - 1 for L in LS5]
+    pin("V C", f"reverse response at V=2J against the exact V=0 value, chi={c}", lst([pc(x) for x in e]), e, "raw runs")
+DV = {c: [lnr(M2[L, c]) - lnr(M0[L, c]) for L in LS5] for c in CH5}
+for c in CH5:
+    pin("V C", f"Delta_V at L=12, 16, 20, chi={c}", lst([f"${x:.2f}$" for x in DV[c]]), DV[c], "raw runs")
+for c in (256, 192):
+    pin("V C", f"increments of Delta_V, chi={c}", f"${DV[c][1] - DV[c][0]:.2f}$ and ${DV[c][2] - DV[c][1]:.2f}$", np.diff(DV[c]), "raw runs")
+inc = {c: [(lnr(M2[b, c]) - lnr(M2[a, c])) / (b - a) for a, b in ((12, 16), (16, 20), (12, 20))] for c in (192, 256)}
+pin("V C", "ln r per site at V=2J, L=12-16 (chi=256, 192), L=16-20 (chi=256, 192)",
+    f"${inc[256][0]:.3f}$ ($\\chi=256$) and ${inc[192][0]:.3f}$ ($\\chi=192$) per site, and between $L=16$ and $20$ by ${inc[256][1]:.3f}$ and ${inc[192][1]:.3f}$", inc[256][:2] + inc[192][:2], "raw runs")
+ES = BN["slope_t100"]["exact_slope"]
+pin("V C", "exact slope per site at kappa=0.05", f"against ${ES:.3f}$ per site in the free chain", ES, "law")
+e = [abs(lnr(M0[20, c]) - lnr(EX[20])) for c in CH5]
+test("V B", "at L=20 the error of ln r does not decrease monotonically with chi", not (e[0] > e[1] > e[2]), e, "raw runs")
+pin("V C", "mean increment L=12-20 and its deficit against the exact slope (chi=256, 192)",
+    f"${inc[256][2]:.3f}$ and ${inc[192][2]:.3f}$, which is ${100 * (1 - inc[256][2] / ES):.0f}\\%$ and ${100 * (1 - inc[192][2] / ES):.0f}\\%$ below", [inc[256][2], inc[192][2], ES], "raw runs")
+FT = BN["slope_t100"]["fits"]; fd = [1 - FT[k]["slope"] / ES for k in ("V2.0_chi256", "V2.0_chi192", "V2.0_chi192_dt0.025")]
+pin("V C", "three-point weighted fits at V=2J (estimator of scripts/analyze_t100.py): deficit of the slope, chi=256, 192, 192 with dt=0.025",
+    f"${100 * fd[0]:.0f}\\%$ ($\\chi=256$), ${100 * fd[1]:.0f}\\%$ ($\\chi=192$) and ${100 * fd[2]:.0f}\\%$ ($\\chi=192$, $dt=0.025/J$)", fd, "beyond_nn.json slope_t100")
+pin("V C", "chi^2 of the chi=256 fit (one degree of freedom)", f"$\\chi^2\\simeq{FT['V2.0_chi256']['chi2_1dof']:.0f}$", FT["V2.0_chi256"]["chi2_1dof"], "beyond_nn.json slope_t100")
+bad = [(k, L) for k in ("V2.0_chi256", "V2.0_chi192", "V2.0_chi192_dt0.025") for L, p in FT[k]["points"].items() if not p["stationary"]]
+test("V C", "of the nine V=2J points of the three fits only chi=256, L=12 fails the stationarity test, as stated", bad == [("V2.0_chi256", "12")], len(bad), "beyond_nn.json slope_t100")
+
+
+def blocks5(L, V, chi):
+    T = {c: {round(x["t"], 6): x for x in run5(L, V, c, chi, 0.05)["trace"] if 40 + 1e-6 < x["t"] <= 100 + 1e-6} for c in ("f", "r", "iso")}
+    ts = sorted(T["f"]); f = np.array([-(T["f"][t]["ER"] - T["iso"][t]["ER"]) for t in ts]); r = np.array([-(T["r"][t]["EL"] - T["iso"][t]["EL"]) for t in ts])
+    return np.array([b.mean() for b in np.split(f, 6)]), np.array([b.mean() for b in np.split(r, 6)])
+
+
+B0 = {(L, c): blocks5(L, 0.0, c) for L in LS5 for c in (192, 256)}; B2 = {(L, c): blocks5(L, 2.0, c) for L in LS5 for c in (192, 256)}
+e = [np.ptp(100 * (1 - B2[k][0] / B0[k][0])) for k in B2]
+pin("V C", "forward reduction: spread of the six block values within the window, upper bound in percentage points (chi=192, 256)", f"vary by at most ${math.ceil(10 * max(e)) / 10:.1f}$ percentage points", e, "raw runs")
+e = [np.abs(B2[k][1] / B2[k][1].mean() - 1).max() for k in B2]
+pin("V C", "reverse response at V=2J: largest deviation of a block mean from the window average (chi=192, 256)", f"by up to ${math.ceil(1000 * max(e)) / 10:.1f}\\%$", e, "raw runs")
+lb = np.log(B2[20, 256][0] / B2[20, 256][1])
+pin("V C", "ln r of the first and last block at chi=256, L=20, V=2J", f"from ${lb[0]:.3f}$ to ${lb[-1]:.3f}$", lb, "raw runs")
+test("V C", "ln r decreases from block to block at chi=256, L=20, V=2J while the point passes the stationarity test", bool(np.all(np.diff(lb) < 0)) and FT["V2.0_chi256"]["points"]["20"]["stationary"], lb, "raw runs")
+pin("V C", "fitted slope at chi=128, V=2J against the exact slope", f"within ${math.ceil(100 * abs(FT['V2.0_chi128']['slope'] / ES - 1)):.0f}\\%$ of the free value", FT["V2.0_chi128"]["slope"] / ES - 1, "beyond_nn.json slope_t100")
+alld = [1 - inc[c][2] / ES for c in (256, 192)] + fd
+sn = f"${math.floor(100 * min(alld) + 0.5):.0f}$--${math.floor(100 * max(alld) + 0.5):.0f}\\%$ below"
+pin("V C", "range of the slope deficit over the estimates above", sn, alld, "raw runs and slope_t100")
+test("abstract, IX", "the same range is printed in the abstract and the conclusion", TEX.count(sn) == 2, TEX.count(sn), "main.tex")
+for L in LS5:
+    v = [lnr(EX[L]), lnr(M0[L, 192]), lnr(M0[L, 256]), lnr(M2[L, 192]), lnr(M2[L, 256]), DV[192][LS5.index(L)], DV[256][LS5.index(L)]]
+    pin("Table II", f"L={L}: exact, MPS V=0 (192, 256), MPS V=2J (192, 256), Delta_V (192, 256)",
+        f"{L} & {v[0]:.4f} & {v[1]:.3f} & {v[2]:.3f} & {v[3]:.3f} & {v[4]:.3f} & ${v[5]:.2f}$ & ${v[6]:.2f}$", v, "raw runs")
 
 # ================= Sec. VI =================
 kt = TB["kappa_Tb"]; ms = TB["mu_sweep"]; P = TB["params"]

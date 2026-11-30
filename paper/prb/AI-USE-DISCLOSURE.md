@@ -2,7 +2,9 @@
 
 APS policy (journals.aps.org/authors/appropriate-use-ai-tools): substantive AI use must be declared; the statement is printed in the paper under "AI Use Disclosure"; authors are fully responsible for accuracy; undisclosed substantive use is treated as misconduct. The use in this work is substantive in every category the policy lists (code, simulations, analysis, derivations, figures, drafting).
 
-Final text, confirmed by the authors on 2026-11-26 (the Gaussian solver and the formulation of the exact law were produced by Claude Fable 5.1; the authors read the complete manuscript, checked every quoted number against the result files and verified the references). The same text is printed in `main.tex` under "AI use disclosure".
+Text confirmed by the authors on 2026-11-26 (the Gaussian solver and the formulation of the exact law were produced by Claude Fable 5.1; the authors read the complete manuscript, checked every quoted number against the result files and verified the references). `main.tex` prints a condensed version of the same statements under "AI use disclosure".
+
+**To be reconfirmed by the authors before submission.** The manuscript was revised on 2026-11-27 and 2026-11-30 (panel corrections; Sec. V, Fig. 3, Tables I and II rewritten from new runs; six references added). The last paragraph below ("read the complete manuscript, checked every numerical value ..., verified the cited references") describes the authors' own verification and holds for the final PDF only after it has been repeated on that PDF, including the six added references.
 
 ---
 

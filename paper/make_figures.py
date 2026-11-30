@@ -119,46 +119,42 @@ def fig2():
 
 
 def fig3():
-    B = load("beyond_nn.json"); cf = B["chi256_final"]; ck = B["chi256_kappa0.1"]; gb = B["gain_bath_V"]
-    e05, e1, eg = cf["err_estimate"], 0.06, gb["gain_bath"]["err_V2"]  # bias and time fluctuation; see scripts/check_manuscript_numbers.py
-    fig, ax = plt.subplots(1, 4, figsize=(W2, 2.15), gridspec_kw=dict(wspace=0.6))
-    a = ax[0]; Ls = np.array([10, 22])
-    for kap, col in [(0.05, "C0"), (0.1, "C3")]:
-        a.plot(Ls, law(kap, Ls), "-", color=col, lw=0.8)
-    a.errorbar([16], [cf["ln_V0_chi256"]["16"]], yerr=e05, fmt="o", mfc="none", color="C0", label=r"MPS $V=0$")
-    a.errorbar([16, 20], [cf["ln_V2"]["16"], cf["ln_V2"]["20"]], yerr=e05, fmt="o", color="C0", label=r"MPS $V=2J$")
-    a.errorbar([12, 16], [ck["12"]["0.0"], ck["16"]["0.0"]], yerr=e1, fmt="s", mfc="none", color="C3")
-    a.errorbar([12, 16], [ck["12"]["2.0"], ck["16"]["2.0"]], yerr=e1, fmt="s", color="C3")
-    a.errorbar([12.4], [gb["gain_bath"]["0.0"]], yerr=eg, fmt="D", mfc="none", color="C2")
-    a.errorbar([12.4], [gb["gain_bath"]["2.0"]], yerr=eg, fmt="D", color="C2", label=r"$T_b=\infty$ bath (open: $V=0$)")
-    a.set_xlabel(r"$L$"); a.set_ylabel(r"$\ln(\delta Q_f/\delta Q_r)$"); a.set_xlim(10, 22); a.set_ylim(0.5, 4.3)
-    a.text(21.7, law(0.05, 21.7) + 0.08, r"$\kappa=0.05J$", color="C0", ha="right", va="bottom", fontsize=6)
-    a.text(17.2, 3.02, r"$\kappa=0.1J$", color="C3", ha="left", va="top", fontsize=6)
-    a.legend(loc="upper left", fontsize=5.5, handlelength=1.2, labelspacing=0.3); label(a, "(a)")
+    """interacting chain at kappa=0.05 from the t=100 series: beyond_nn.json["slope_t100"] (scripts/analyze_t100.py)
+    and ["t100_posthoc"] (scripts/analyze_t100_posthoc.py)"""
+    B = load("beyond_nn.json"); F = B["slope_t100"]["fits"]; P = B["t100_posthoc"]; Ls = [12, 16, 20]; chis = [128, 192, 256]
+    sty = {128: ("^", "C1"), 192: ("s", "C3"), 256: ("o", "C0")}
+    fig, ax = plt.subplots(1, 4, figsize=(W2, 2.15), gridspec_kw=dict(wspace=0.62))
+    a = ax[0]; xs = np.array([11, 21]); a.plot(xs, law(0.05, xs), "k-", lw=0.8, label="exact, $V=0$")
+    for chi, dx in ((192, -0.25), (256, 0.25)):
+        mk, col = sty[chi]
+        for V, mfc in ((0.0, "none"), (2.0, col)):
+            pts = F[f"V{V}_chi{chi}"]["points"]
+            a.errorbar(np.array(Ls) + dx, [pts[str(L)]["ln"] for L in Ls], yerr=[pts[str(L)]["se"] for L in Ls], fmt=mk, mfc=mfc, color=col,
+                       label=rf"$V={'2J' if V else '0'}$, $\chi={chi}$")
+    a.set_xlabel(r"$L$"); a.set_ylabel(r"$\ln(\delta Q_f/\delta Q_r)$"); a.set_xlim(11, 21); a.set_xticks(Ls); a.set_ylim(0.65, 2.45)
+    a.legend(loc="upper left", fontsize=5.3, handlelength=1.2, labelspacing=0.3); label(a, "(a)")
     b = ax[1]
-    b.errorbar([16, 20], [cf["offsets"]["16"], cf["offsets"]["20"]], yerr=e05, fmt="o", color="C0", label=r"$\kappa=0.05J$")
-    b.errorbar([12, 16], [ck["12"]["cv"] - ck["12"]["gauss"], ck["16"]["cv"] - ck["16"]["gauss"]], yerr=e1, fmt="s", color="C3", label=r"$\kappa=0.1J$")
-    b.errorbar([12.4], [gb["gain_bath"]["offset_V2"]], yerr=eg, fmt="D", color="C2", label=r"$\kappa=0.1J$, $T_b=\infty$")
-    b.axhline(0, color="0.6", lw=0.5); b.set_ylim(-0.8, 0.1); b.set_xlim(10, 22)
-    b.set_xlabel(r"$L$"); b.set_ylabel(r"$\Delta_V=\ln r(V{=}2J)-\ln r(0)$"); b.legend(loc="lower left", fontsize=5.5); label(b, "(b)")
+    for L, mk, col in zip(Ls, "v D p".split(), ("C2", "C4", "C5")):
+        c = P["calibration"][str(L)]
+        b.plot(chis, [100 * c[str(x)]["dQf_rel"] for x in chis], mk + "--", mfc="none", color=col)
+        b.plot(chis, [100 * c[str(x)]["dQr_rel"] for x in chis], mk + "-", color=col, label=rf"$L={L}$")
+    b.axhline(0, color="0.6", lw=0.5); b.set_xticks(chis); b.set_xlabel(r"$\chi$"); b.set_ylabel(r"error at $V=0$ (%)")
+    b.legend(loc="upper right", fontsize=5.5, title=r"filled: $\delta Q_r$, open: $\delta Q_f$", title_fontsize=5.3); label(b, "(b)")
     c = ax[2]
-    for kap, mk, col in [("0.03", "^", "C1"), ("0.05", "o", "C0")]:
-        rows = B["slopes"][kap]; g = rows[0]["gauss_slope"]
-        c.errorbar([r["V"] for r in rows], [r["slope"] / g for r in rows], yerr=[r["slope_err"] / g for r in rows], fmt=mk, mfc="none", color=col, label=rf"$\kappa={kap}J$, $\chi=128$")
-    c.errorbar([2.07], [cf["slope_V2"] / cf["slope_gauss"]], yerr=0.04, fmt="o", color="C0", label=r"$\kappa=0.05J$, $\chi=256$")
-    s01 = (ck["16"]["cv"] - ck["12"]["cv"]) / 4; g01 = (ck["16"]["gauss"] - ck["12"]["gauss"]) / 4
-    c.errorbar([2.14], [s01 / g01], yerr=0.04, fmt="s", color="C3", label=r"$\kappa=0.1J$, $\chi=256$")
-    c.axhline(1, color="k", lw=0.6); c.set_ylim(0.4, 1.7); c.set_xlim(-0.2, 2.4)
-    c.set_xlabel(r"$V/J$"); c.set_ylabel(r"$\xi/\xi_{\rm eff}(V)$"); c.legend(loc="upper left", fontsize=5.3, labelspacing=0.25); label(c, "(c)")
+    for chi in (192, 256):
+        mk, col = sty[chi]; I = P["interaction"][str(chi)]
+        c.plot(Ls, [100 * I[str(L)]["dQf_vs_V0"] for L in Ls], mk + "--", mfc="none", color=col)
+        c.plot(Ls, [100 * I[str(L)]["dQr_vs_exact"] for L in Ls], mk + "-", color=col, label=rf"$\chi={chi}$")
+    c.axhline(0, color="0.6", lw=0.5); c.set_xticks(Ls); c.set_xlim(11, 21); c.set_ylim(-42, 12)
+    c.text(11.4, -24, r"$\delta Q_f$", fontsize=6.5); c.text(11.4, 5.5, r"$\delta Q_r$", fontsize=6.5)
+    c.set_xlabel(r"$L$"); c.set_ylabel(r"change at $V=2J$ (%)"); c.legend(loc="center right", fontsize=5.5); label(c, "(c)")
     d = ax[3]
-    for key, L, mk, col, ls in [("interacting_k0.05", "20", "o", "C0", "-"), ("interacting_k0.05", "12", "o", "C0", "--"),
-                                ("interacting_k0.03", "20", "^", "C1", "-"), ("interacting_k0.1", "12", "s", "C3", "--")]:
-        rows = sorted(B[key]["sweep"][L], key=lambda r: r["V"]); q0 = rows[0]["dQf"]
-        d.plot([r["V"] for r in rows], [r["dQf"] / q0 for r in rows], mk + ls, color=col, mfc=("none" if ls == "--" else col), label=rf"$\kappa={B[key]['params']['kappa']}J$, $L={L}$")
-    d.set_xlabel(r"$V/J$"); d.set_ylabel(r"$\delta Q_f(V)/\delta Q_f(0)$"); d.set_ylim(0.5, 1.1); d.legend(fontsize=5.5, loc="lower left"); label(d, "(d)")
+    for chi in chis:
+        mk, col = sty[chi]; I = P["interaction"][str(chi)]
+        d.plot(Ls, [I[str(L)]["delta_V"] for L in Ls], mk + "-", color=col, label=rf"$\chi={chi}$")
+    d.set_xticks(Ls); d.set_xlim(11, 21); d.set_ylim(-0.51, -0.28); d.set_xlabel(r"$L$"); d.set_ylabel(r"$\Delta_V$"); d.legend(loc="lower left", fontsize=5.5); label(d, "(d)")
     fig.subplots_adjust(left=0.07, right=0.99, top=0.9, bottom=0.21)
     save(fig, "fig3")
-    print(f"fig3: slope ratio k0.05 chi256 = {cf['slope_V2']/cf['slope_gauss']:.3f}; k0.1 chi256 = {s01/g01:.3f}; offsets k0.1 CV = {ck['12']['cv']-ck['12']['gauss']:.3f}, {ck['16']['cv']-ck['16']['gauss']:.3f}")
 
 
 def fig4():

@@ -11,13 +11,13 @@ The authors declare no competing interests.
 This research received no specific grant from any funding agency in the public, commercial, or not-for-profit sectors.
 
 ## Author contributions
-H. Wakaura and T. Tanimae conceived the study. H. Wakaura derived the exact law and the mirror identity, implemented the `skinheat` package (Gaussian solver, superfermion matrix-product-state solver), performed all computations, produced the figures and wrote the manuscript. Both authors analysed the results and approved the final version. *(Authors: adjust before submission.)*
+H. Wakaura and T. Tanimae conceived the study, defined the tasks, reviewed the results and the text at each stage and approved the final version. The software, the computations, the derivations, the figures and the drafting were carried out with an AI tool under the direction of the authors, as described in the AI use disclosure of the manuscript (`paper/prb/AI-USE-DISCLOSURE.md`). *(Authors: adjust before submission; this statement must not contradict the AI use disclosure.)*
 
 ## Data and code availability
-All code (`skinheat`), the reproduction scripts, the matrix-product-state time series and the data underlying every figure are archived at Zenodo, doi:10.5281/zenodo.23801926 (version doi:10.5281/zenodo.23801927; deposition 23801927, draft until published). A Data Availability statement appears in the manuscript.
+All code (`skinheat`), the reproduction scripts, the matrix-product-state time series and the data underlying every figure are archived at Zenodo, doi:10.5281/zenodo.23801926 (the version to be cited is the one published together with the PRB submission; record 23801927 of 2026-10-30 predates the revision). A Data Availability statement appears in the manuscript.
 
 ## Previous submissions
-Neither this manuscript nor any closely related manuscript has been submitted previously to an APS journal or to any other journal.
+A shorter version was submitted to Physical Review Letters (LX20531) and was not sent for external review. The manuscript is not under consideration by any other journal.
 
 ## Ethics
 Not applicable (theoretical and computational study).
